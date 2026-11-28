@@ -150,10 +150,12 @@ export default function Home() {
                 key={project.id}
                 id={project.id}
                 name={project.name}
+                createdAt={project.createdAt}
                 runningUrl={project.runningUrl}
                 repoUrl={project.repoUrl}
                 latestDeployment={project.latestDeployment}
                 resourceSummary={project.resourceSummary}
+                services={project.services}
               />
             );
           })}
