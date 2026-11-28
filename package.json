@@ -13,6 +13,7 @@
     "start": "bun --cwd apps/app start",
     "migrate": "bun --cwd apps/app migrate",
     "migrations:check": "bun --cwd apps/app scripts/validate-migrations.ts",
+    "check:state": "bun --cwd apps/app scripts/check-state-ownership.ts",
     "setup": "bun --cwd apps/app setup",
     "typecheck": "bun --cwd apps/app typecheck",
     "lint": "biome check .",

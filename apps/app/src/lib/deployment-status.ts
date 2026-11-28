@@ -1,39 +1,39 @@
-import type { Kysely, Selectable, Updateable } from "kysely";
+import type { Kysely, Updateable } from "kysely";
 import { db } from "./db";
 import type { DB, Deployments } from "./db-types";
-
-export type DeploymentStatusValue = Selectable<Deployments>["status"];
-
-export const IN_PROGRESS_DEPLOYMENT_STATUSES = [
-  "pending",
-  "cloning",
-  "pulling",
-  "building",
-  "deploying",
-] as const satisfies readonly DeploymentStatusValue[];
+import type { DeploymentStatus } from "./deployment-statuses";
 
 export type DeploymentTransitionFields = Omit<
   Updateable<Deployments>,
   "id" | "status"
 >;
 
+/** A held row in `deployment_locks`; see `claimServiceDeployment`. */
+export interface DeploymentLockClaim {
+  serviceId: string;
+  deploymentId: string;
+  claimToken: string;
+}
+
 export interface DeploymentTransitionOptions {
   /** Run inside an existing transaction. */
   executor?: Kysely<DB>;
   /** Only apply while the row still points at this container. */
   expectedContainerId?: string;
+  /** Only apply while this deployment lock claim is still held. */
+  requireClaim?: DeploymentLockClaim;
 }
 
 /**
- * Compare-and-set for deployments.status: the update only applies while the
- * row is still in one of `fromStatuses`, so concurrent writers (deployer,
- * cancellation, reconciler) cannot overwrite a newer state.
+ * The single writer of deployments.status. Compare-and-set: the update only
+ * applies while the row is still in one of `fromStatuses`, so concurrent
+ * writers (deployer, cancellation, reconciler) cannot overwrite a newer state.
  * Returns whether the transition was applied.
  */
 export async function transitionDeploymentStatus(
   deploymentId: string,
-  fromStatuses: readonly DeploymentStatusValue[],
-  toStatus: DeploymentStatusValue,
+  fromStatuses: readonly DeploymentStatus[],
+  toStatus: DeploymentStatus,
   extraFields: DeploymentTransitionFields = {},
   options: DeploymentTransitionOptions = {},
 ): Promise<boolean> {
@@ -49,6 +49,20 @@ export async function transitionDeploymentStatus(
 
   if (options.expectedContainerId !== undefined) {
     query = query.where("containerId", "=", options.expectedContainerId);
+  }
+
+  const claim = options.requireClaim;
+  if (claim !== undefined) {
+    query = query.where(function claimStillHeld(eb) {
+      return eb.exists(
+        eb
+          .selectFrom("deploymentLocks")
+          .select("deploymentLocks.serviceId")
+          .where("deploymentLocks.serviceId", "=", claim.serviceId)
+          .where("deploymentLocks.deploymentId", "=", claim.deploymentId)
+          .where("deploymentLocks.claimToken", "=", claim.claimToken),
+      );
+    });
   }
 
   const result = await query.executeTakeFirst();

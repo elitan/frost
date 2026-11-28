@@ -1,18 +1,6 @@
 import { subscribeBuildLogChunks } from "@/lib/build-log-stream";
 import { db } from "@/lib/db";
-
-const ACTIVE_STATUSES = new Set([
-  "pending",
-  "cloning",
-  "pulling",
-  "building",
-  "deploying",
-  "running",
-]);
-
-function isActiveStatus(status: string): boolean {
-  return ACTIVE_STATUSES.has(status);
-}
+import { isActiveDeploymentStatus } from "@/lib/deployment-statuses";
 
 function encodeData(encoder: TextEncoder, value: string): Uint8Array {
   return encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
@@ -83,7 +71,7 @@ export async function GET(
 
       request.signal.addEventListener("abort", handleAbort);
 
-      if (isActiveStatus(deployment.status)) {
+      if (isActiveDeploymentStatus(deployment.status)) {
         heartbeat = setInterval(function sendHeartbeat() {
           if (stopped) return;
           controller.enqueue(encoder.encode(": ping\n\n"));

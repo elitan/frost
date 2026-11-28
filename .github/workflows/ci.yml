@@ -60,6 +60,7 @@ jobs:
           echo "bun install failed after 3 attempts"
           exit 1
       - run: bun run lint
+      - run: bun run check:state
 
   migrations:
     runs-on: ubuntu-latest

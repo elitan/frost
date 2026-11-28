@@ -16,6 +16,13 @@ import {
   transitionDeploymentStatus,
 } from "./deployment-status";
 import {
+  ACTIVE_DEPLOYMENT_STATUSES,
+  type DeploymentStatus,
+  IN_PROGRESS_DEPLOYMENT_STATUSES,
+  type InProgressDeploymentStatus,
+  isInProgressDeploymentStatus,
+} from "./deployment-statuses";
+import {
   createRemainingDeployTimeoutMsGetter,
   getDeployTimeoutError,
   getDeployTimeoutMs,
@@ -79,28 +86,9 @@ if (!existsSync(REPOS_PATH)) {
   mkdirSync(REPOS_PATH, { recursive: true });
 }
 
-export type DeploymentStatus =
-  | "pending"
-  | "cloning"
-  | "pulling"
-  | "building"
-  | "deploying"
-  | "running"
-  | "failed"
-  | "stopped"
-  | "cancelled";
-
 const serviceDeploymentLocks = new Map<string, Promise<void>>();
 
 let syncCaddyConfigFn = syncCaddyConfigDefault;
-
-const IN_PROGRESS_DEPLOYMENT_STATUSES: DeploymentStatus[] = [
-  "pending",
-  "cloning",
-  "pulling",
-  "building",
-  "deploying",
-];
 
 // "running" is allowed: a previous deployment can still be draining (and
 // marked running) right after a newer one went live. Only the service's
@@ -154,10 +142,6 @@ export async function withServiceDeploymentLock<T>(
       serviceDeploymentLocks.delete(serviceId);
     }
   }
-}
-
-function isDeploymentStatusInProgress(status: DeploymentStatus): boolean {
-  return IN_PROGRESS_DEPLOYMENT_STATUSES.includes(status);
 }
 
 async function claimServiceDeployment(
@@ -220,7 +204,7 @@ const FAILABLE_DEPLOYMENT_STATUSES: DeploymentStatus[] = [
 /** Advances an in-progress deployment; no-op once it was cancelled/failed. */
 async function advanceDeploymentStatus(
   id: string,
-  status: "pulling" | "cloning" | "building" | "deploying",
+  status: Exclude<InProgressDeploymentStatus, "pending">,
 ): Promise<boolean> {
   return transitionDeploymentStatus(
     id,
@@ -250,29 +234,14 @@ async function markDeploymentRunningAndSetCurrentServiceDeployment(
 ): Promise<boolean> {
   const finishedAt = Date.now();
   return db.transaction().execute(async (trx) => {
-    const result = await trx
-      .updateTable("deployments")
-      .set({
-        status: "running",
-        containerId,
-        hostPort,
-        finishedAt,
-      })
-      .where("id", "=", deploymentId)
-      .where("status", "in", IN_PROGRESS_DEPLOYMENT_STATUSES)
-      .where((eb) =>
-        eb.exists(
-          eb
-            .selectFrom("deploymentLocks")
-            .select("deploymentLocks.serviceId")
-            .where("deploymentLocks.serviceId", "=", claim.serviceId)
-            .where("deploymentLocks.deploymentId", "=", claim.deploymentId)
-            .where("deploymentLocks.claimToken", "=", claim.claimToken),
-        ),
-      )
-      .executeTakeFirst();
-
-    if (getUpdatedRowCount(result) !== 1) {
+    const transitioned = await transitionDeploymentStatus(
+      deploymentId,
+      IN_PROGRESS_DEPLOYMENT_STATUSES,
+      "running",
+      { containerId, hostPort, finishedAt },
+      { executor: trx, requireClaim: claim },
+    );
+    if (!transitioned) {
       return false;
     }
 
@@ -480,7 +449,7 @@ async function isDeploymentCancelled(
     return true;
   }
 
-  if (claim && isDeploymentStatusInProgress(deployment.status)) {
+  if (claim && isInProgressDeploymentStatus(deployment.status)) {
     return !(await hasServiceDeploymentClaim(claim));
   }
 
@@ -561,14 +530,6 @@ export function formatEnvFileContent(envVarsList: EnvVar[]): string {
 }
 
 const MAX_PORT_ATTEMPTS = 10;
-const ACTIVE_PORT_DEPLOYMENT_STATUSES = [
-  "pending",
-  "cloning",
-  "pulling",
-  "building",
-  "deploying",
-  "running",
-] as const;
 
 function getUpdatedRowCount(result: unknown): number {
   if (!result || typeof result !== "object") return 0;
@@ -610,7 +571,7 @@ async function tryReserveReplicaPort(
             .where(
               "activeDeployments.status",
               "in",
-              ACTIVE_PORT_DEPLOYMENT_STATUSES,
+              ACTIVE_DEPLOYMENT_STATUSES,
             ),
         ),
       ),

@@ -1,0 +1,6 @@
+{
+  "state-writes|src/lib/deployer.ts|replicas.status": 8,
+  "state-writes|src/lib/deployer.ts|services.sleepingSince": 1,
+  "state-writes|src/lib/deployment-runtime.ts|replicas.status": 1,
+  "state-writes|src/lib/deployment-runtime.ts|services.currentDeploymentId": 2
+}

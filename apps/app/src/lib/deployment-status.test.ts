@@ -1,10 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { nanoid } from "nanoid";
 import { db } from "./db";
-import {
-  IN_PROGRESS_DEPLOYMENT_STATUSES,
-  transitionDeploymentStatus,
-} from "./deployment-status";
+import { transitionDeploymentStatus } from "./deployment-status";
+import { IN_PROGRESS_DEPLOYMENT_STATUSES } from "./deployment-statuses";
 
 const suffix = nanoid(8);
 const projectId = `proj-deploy-status-${suffix}`;
@@ -48,6 +46,10 @@ beforeAll(async function setup() {
 });
 
 afterAll(async function cleanup() {
+  await db
+    .deleteFrom("deploymentLocks")
+    .where("serviceId", "=", serviceId)
+    .execute();
   await db
     .deleteFrom("deployments")
     .where("serviceId", "=", serviceId)
@@ -160,6 +162,59 @@ describe("transitionDeploymentStatus", function describeTransition() {
       ),
     ).toBe(true);
     expect((await getDeployment(id)).status).toBe("stopped");
+  });
+
+  test("honours requireClaim", async function testClaimGuard() {
+    const id = await insertDeployment("building");
+    await db
+      .insertInto("deploymentLocks")
+      .values({
+        serviceId,
+        deploymentId: id,
+        claimToken: "claim-current",
+        claimedAt: Date.now(),
+      })
+      .onConflict(function replaceClaim(oc) {
+        return oc.column("serviceId").doUpdateSet({
+          deploymentId: id,
+          claimToken: "claim-current",
+        });
+      })
+      .execute();
+
+    expect(
+      await transitionDeploymentStatus(
+        id,
+        IN_PROGRESS_DEPLOYMENT_STATUSES,
+        "running",
+        {},
+        {
+          requireClaim: {
+            serviceId,
+            deploymentId: id,
+            claimToken: "claim-stale",
+          },
+        },
+      ),
+    ).toBe(false);
+    expect((await getDeployment(id)).status).toBe("building");
+
+    expect(
+      await transitionDeploymentStatus(
+        id,
+        IN_PROGRESS_DEPLOYMENT_STATUSES,
+        "running",
+        {},
+        {
+          requireClaim: {
+            serviceId,
+            deploymentId: id,
+            claimToken: "claim-current",
+          },
+        },
+      ),
+    ).toBe(true);
+    expect((await getDeployment(id)).status).toBe("running");
   });
 
   test("only one of two concurrent transitions wins", async function testConcurrent() {

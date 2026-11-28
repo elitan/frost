@@ -4,6 +4,7 @@ import { GitBranch, RotateCcw } from "lucide-react";
 import { DeploymentStatusIndicator } from "@/components/deployment-status-indicator";
 import { RelativeTime } from "@/components/relative-time";
 import { useNow } from "@/hooks/use-now";
+import { isInProgressDeploymentStatus } from "@/lib/deployment-statuses";
 import { formatDuration } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { DeploymentRef } from "./deployment-ref";
@@ -26,12 +27,6 @@ interface DeploymentRowProps {
   onRollback?: () => void;
   isRollingBack?: boolean;
   isCurrent?: boolean;
-}
-
-function isInProgress(status: string): boolean {
-  return ["pending", "cloning", "pulling", "building", "deploying"].includes(
-    status,
-  );
 }
 
 interface TriggerLabelProps {
@@ -83,7 +78,7 @@ export function DeploymentRow({
 }: DeploymentRowProps) {
   const duration =
     finishedAt && createdAt ? formatDuration(createdAt, finishedAt) : null;
-  const inProgress = isInProgress(status);
+  const inProgress = isInProgressDeploymentStatus(status);
   // Tick every second while building so the elapsed timer stays live.
   useNow(inProgress ? "second" : "minute");
   const elapsed = inProgress ? formatDuration(createdAt, Date.now()) : null;

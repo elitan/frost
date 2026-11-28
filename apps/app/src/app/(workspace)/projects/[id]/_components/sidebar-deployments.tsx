@@ -7,15 +7,16 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DeploymentStatusIndicator } from "@/components/deployment-status-indicator";
 import { EmptyState } from "@/components/empty-state";
-import {
-  LogConnectionStatus,
-  type LogStreamState,
-  LogViewer,
-} from "@/components/log-viewer";
+import { LogConnectionStatus, LogViewer } from "@/components/log-viewer";
 import { Button } from "@/components/ui/button";
 import { useBuildLogs } from "@/hooks/use-build-logs";
 import { useDeployments, useDeployService } from "@/hooks/use-services";
 import type { Deployment, Service } from "@/lib/api";
+import {
+  getBuildLogStreamState,
+  replicaStatusToDotStatus,
+  shouldStreamBuildLogs,
+} from "@/lib/deployment-view-state";
 import { orpc } from "@/lib/orpc-client";
 import {
   DeploymentRef,
@@ -26,38 +27,6 @@ import { DeploymentRow } from "../services/[serviceId]/_components/deployment-ro
 interface SidebarDeploymentsProps {
   service: Service;
   onOpenDeploymentPage?: (deploymentId: string) => void;
-}
-
-function replicaStatusToDotStatus(
-  status: string,
-): "running" | "failed" | "pending" {
-  if (status === "running") return "running";
-  if (status === "failed") return "failed";
-  return "pending";
-}
-
-// Build output only streams while the deployment is being built/rolled out.
-// Once it reaches a terminal status the stored log is final.
-const ACTIVE_BUILD_STATUSES = new Set([
-  "pending",
-  "cloning",
-  "pulling",
-  "building",
-  "deploying",
-]);
-
-function shouldStreamBuildLogs(status: string): boolean {
-  return ACTIVE_BUILD_STATUSES.has(status);
-}
-
-function getBuildLogStreamState(
-  status: string,
-  isConnected: boolean,
-): LogStreamState {
-  if (!shouldStreamBuildLogs(status)) {
-    return status === "failed" ? "failed" : "finished";
-  }
-  return isConnected ? "live" : "reconnecting";
 }
 
 function describeDeploymentRef(

@@ -1,10 +1,11 @@
 import type { Selectable } from "kysely";
 import { db } from "./db";
 import type { Deployments, Services } from "./db-types";
+import { transitionDeploymentStatus } from "./deployment-status";
 import {
   IN_PROGRESS_DEPLOYMENT_STATUSES,
-  transitionDeploymentStatus,
-} from "./deployment-status";
+  isInProgressDeploymentStatus,
+} from "./deployment-statuses";
 import {
   getDeployTimeoutError,
   getDeployTimeoutMs,
@@ -53,14 +54,6 @@ export function resetDeploymentRuntimeDockerForTests(): void {
   listManagedContainerStatesFn = listManagedContainerStatesDefault;
   stopContainerFn = stopContainerDefault;
   stopContainersByLabelFn = stopContainersByLabelDefault;
-}
-
-function isInProgressDeploymentStatus(
-  status: Selectable<Deployments>["status"],
-): status is (typeof IN_PROGRESS_DEPLOYMENT_STATUSES)[number] {
-  return (IN_PROGRESS_DEPLOYMENT_STATUSES as readonly string[]).includes(
-    status,
-  );
 }
 
 /**
