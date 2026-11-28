@@ -58,6 +58,9 @@ export function useDeployProject(projectId: string) {
     mutationFn: () => orpc.projects.deploy.call({ projectId }),
     onSuccess: async () => {
       await queryClient.refetchQueries({
+        queryKey: orpc.projects.list.key(),
+      });
+      await queryClient.refetchQueries({
         queryKey: orpc.projects.get.key({ input: { projectId } }),
       });
       await queryClient.refetchQueries({
