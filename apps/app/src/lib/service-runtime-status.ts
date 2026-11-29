@@ -1,13 +1,7 @@
-type DeploymentStatus =
-  | "pending"
-  | "cloning"
-  | "pulling"
-  | "building"
-  | "deploying"
-  | "running"
-  | "failed"
-  | "stopped"
-  | "cancelled";
+import {
+  type DeploymentStatus,
+  isInProgressDeploymentStatus,
+} from "./deployment-statuses";
 
 export type ServiceRuntimeStatus =
   | "not-deployed"
@@ -33,18 +27,6 @@ interface ServiceRuntimeInput {
 interface ServiceRuntimeState {
   runtimeStatus: ServiceRuntimeStatus;
   attentionStatus: ServiceAttentionStatus;
-}
-
-const IN_PROGRESS_STATUSES = new Set<DeploymentStatus>([
-  "pending",
-  "cloning",
-  "pulling",
-  "building",
-  "deploying",
-]);
-
-function isInProgressStatus(status: DeploymentStatus): boolean {
-  return IN_PROGRESS_STATUSES.has(status);
 }
 
 const NOT_DEPLOYED_STATE: ServiceRuntimeState = {
@@ -92,7 +74,10 @@ export function getServiceRuntimeState(
 
   if (hasCurrentDeployment) {
     let state = ONLINE_STATE;
-    if (!latestIsCurrent && isInProgressStatus(latestDeployment.status)) {
+    if (
+      !latestIsCurrent &&
+      isInProgressDeploymentStatus(latestDeployment.status)
+    ) {
       state = ONLINE_UPDATING_STATE;
     } else if (!latestIsCurrent && latestDeployment.status === "failed") {
       state = ONLINE_FAILED_STATE;
@@ -104,7 +89,7 @@ export function getServiceRuntimeState(
     return state;
   }
 
-  if (isInProgressStatus(latestDeployment.status)) {
+  if (isInProgressDeploymentStatus(latestDeployment.status)) {
     return STARTING_STATE;
   }
 

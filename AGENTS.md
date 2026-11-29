@@ -157,12 +157,14 @@ Schema changes require a new migration file in `schema/`:
 - React Query mutations: use `await queryClient.refetchQueries()` in onSuccess, not `invalidateQueries()` (invalidate marks stale but doesn't guarantee immediate refetch)
 - Settings requiring redeploy (env vars, resource limits, health checks): use toast with "Redeploy required" description and Redeploy action button
 - Confirmations: use `<ConfirmDialog>` from `@/components/confirm-dialog`
+- Deployment/replica status lists and predicates come from `src/lib/deployment-statuses.ts` (pure, client-safe); never hand-copy them
+- State columns have one owner module (e.g. `deployments.status` → `transitionDeploymentStatus` in `src/lib/deployment-status.ts`). `bun run check:state` is a CI ratchet: violations in `scripts/state-ownership-baseline.json` may only shrink
 
 ## Git Conventions
 
 **Pre-commit checks** - run before committing:
 ```bash
-bun run typecheck && bun run lint
+bun run typecheck && bun run lint && bun run check:state
 ```
 
 **Auto-fix lint issues**:

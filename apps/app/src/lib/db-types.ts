@@ -281,7 +281,7 @@ export interface Replicas {
   replicaIndex: number;
   containerId: string | null;
   hostPort: number | null;
-  status: Generated<string>;
+  status: Generated<'pending' | 'running' | 'failed' | 'stopped'>;
   createdAt: Generated<number>;
 }
 

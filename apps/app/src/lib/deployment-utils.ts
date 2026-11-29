@@ -1,13 +1,5 @@
 import type { Deployment, Service } from "@/lib/api";
-
-const IN_PROGRESS_STATUSES = [
-  "pending",
-  "cloning",
-  "pulling",
-  "building",
-  "deploying",
-] as const;
-const ACTIVE_STATUSES = [...IN_PROGRESS_STATUSES, "running"] as const;
+import { isActiveDeploymentStatus } from "@/lib/deployment-statuses";
 
 export function getCurrentDeployment(
   service: Service | { currentDeploymentId: string | null },
@@ -19,13 +11,7 @@ export function getCurrentDeployment(
     if (!deployment) {
       return null;
     }
-    return (ACTIVE_STATUSES as readonly string[]).includes(deployment.status)
-      ? deployment
-      : null;
+    return isActiveDeploymentStatus(deployment.status) ? deployment : null;
   }
-  return (
-    deployments.find((d) =>
-      (ACTIVE_STATUSES as readonly string[]).includes(d.status),
-    ) ?? null
-  );
+  return deployments.find((d) => isActiveDeploymentStatus(d.status)) ?? null;
 }

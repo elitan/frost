@@ -1,3 +1,4 @@
+import { isInProgressDeploymentStatus } from "@/lib/deployment-statuses";
 import { cn } from "@/lib/utils";
 
 type DeploymentIndicatorTone = "neutral" | "info" | "success" | "danger";
@@ -18,17 +19,14 @@ const toneClassName: Record<DeploymentIndicatorTone, string> = {
 function getDeploymentIndicatorConfig(
   status: string,
 ): DeploymentIndicatorConfig {
+  if (isInProgressDeploymentStatus(status)) {
+    return {
+      tone: "info",
+      label: status,
+      pulse: true,
+    };
+  }
   switch (status) {
-    case "pending":
-    case "cloning":
-    case "pulling":
-    case "building":
-    case "deploying":
-      return {
-        tone: "info",
-        label: status,
-        pulse: true,
-      };
     case "running":
       return {
         tone: "success",

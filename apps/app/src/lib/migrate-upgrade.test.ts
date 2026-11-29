@@ -302,6 +302,67 @@ describe("migrate integration", () => {
     expect(createdAt?.type.toUpperCase()).toBe("INTEGER");
   });
 
+  test("replica status check keeps known values and fails unknown ones", () => {
+    const preCheckSchemaDir = join(TEST_DIR, "schema-pre-028");
+    mkdirSync(preCheckSchemaDir, { recursive: true });
+    for (const file of readdirSync(PROD_SCHEMA_DIR)) {
+      if (file.endsWith(".sql") && Number.parseInt(file.slice(0, 3), 10) < 28) {
+        writeFileSync(
+          join(preCheckSchemaDir, file),
+          readFileSync(join(PROD_SCHEMA_DIR, file), "utf-8"),
+        );
+      }
+    }
+    runMigrations({ dbPath: TEST_DB, schemaDir: preCheckSchemaDir });
+
+    const now = Date.now();
+    const seed = new Database(TEST_DB);
+    seed.exec("PRAGMA foreign_keys = ON");
+    seed
+      .prepare("INSERT INTO projects (id, name, created_at) VALUES (?, ?, ?)")
+      .run("proj_r", "r", now);
+    seed
+      .prepare(
+        "INSERT INTO environments (id, project_id, name, created_at) VALUES (?, ?, ?, ?)",
+      )
+      .run("env_r", "proj_r", "production", now);
+    seed
+      .prepare(
+        "INSERT INTO services (id, environment_id, name, created_at) VALUES (?, ?, ?, ?)",
+      )
+      .run("svc_r", "env_r", "web", now);
+    seed
+      .prepare(
+        "INSERT INTO deployments (id, service_id, environment_id, commit_sha, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run("dep_r", "svc_r", "env_r", "abc1234", now);
+    const insertReplica = seed.prepare(
+      "INSERT INTO replicas (id, deployment_id, replica_index, status) VALUES (?, ?, ?, ?)",
+    );
+    insertReplica.run("rep_ok", "dep_r", 0, "running");
+    insertReplica.run("rep_bad", "dep_r", 1, "bogus");
+    seed.close();
+
+    runMigrations({ dbPath: TEST_DB, schemaDir: PROD_SCHEMA_DIR });
+
+    const db = new Database(TEST_DB);
+    const rows = db
+      .prepare("SELECT id, status FROM replicas ORDER BY replica_index")
+      .all();
+    expect(rows).toEqual([
+      { id: "rep_ok", status: "running" },
+      { id: "rep_bad", status: "failed" },
+    ]);
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO replicas (id, deployment_id, replica_index, status) VALUES (?, ?, ?, ?)",
+        )
+        .run("rep_new", "dep_r", 2, "bogus"),
+    ).toThrow();
+    db.close();
+  });
+
   test("foreign key constraints are enabled and work", () => {
     runMigrations({ dbPath: TEST_DB, schemaDir: PROD_SCHEMA_DIR });
 

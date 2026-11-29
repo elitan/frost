@@ -3,16 +3,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { DeploymentStatusIndicator } from "@/components/deployment-status-indicator";
-import {
-  LogConnectionStatus,
-  type LogStreamState,
-  LogViewer,
-} from "@/components/log-viewer";
+import { LogConnectionStatus, LogViewer } from "@/components/log-viewer";
 import { RelativeTime } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useBuildLogs } from "@/hooks/use-build-logs";
 import { useDeployments, useService } from "@/hooks/use-services";
+import {
+  getBuildLogStreamState,
+  replicaStatusToDotStatus,
+  shouldStreamBuildLogs,
+} from "@/lib/deployment-view-state";
 import { orpc } from "@/lib/orpc-client";
 import { DeploymentRef } from "../services/[serviceId]/_components/deployment-ref";
 
@@ -20,38 +21,6 @@ interface ServiceDeploymentViewProps {
   serviceId: string;
   deploymentId: string;
   onBack: () => void;
-}
-
-function replicaStatusToDotStatus(
-  status: string,
-): "running" | "failed" | "pending" {
-  if (status === "running") return "running";
-  if (status === "failed") return "failed";
-  return "pending";
-}
-
-// Build output only streams while the deployment is being built/rolled out.
-// Once it reaches a terminal status the stored log is final.
-const ACTIVE_BUILD_STATUSES = new Set([
-  "pending",
-  "cloning",
-  "pulling",
-  "building",
-  "deploying",
-]);
-
-function shouldStreamBuildLogs(status: string): boolean {
-  return ACTIVE_BUILD_STATUSES.has(status);
-}
-
-function getBuildLogStreamState(
-  status: string,
-  isConnected: boolean,
-): LogStreamState {
-  if (!shouldStreamBuildLogs(status)) {
-    return status === "failed" ? "failed" : "finished";
-  }
-  return isConnected ? "live" : "reconnecting";
 }
 
 export function ServiceDeploymentView({

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEPLOYMENT_STATUSES, REPLICA_STATUSES } from "./deployment-statuses";
 
 export const migrationsSchema = z.object({
   id: z.number(),
@@ -100,17 +101,7 @@ export type Environments = z.infer<typeof environmentsSchema>;
 export type NewEnvironments = z.infer<typeof newEnvironmentsSchema>;
 export type EnvironmentsUpdate = z.infer<typeof environmentsUpdateSchema>;
 
-export const deploymentStatusSchema = z.enum([
-  "pending",
-  "cloning",
-  "pulling",
-  "building",
-  "deploying",
-  "running",
-  "failed",
-  "stopped",
-  "cancelled",
-]);
+export const deploymentStatusSchema = z.enum(DEPLOYMENT_STATUSES);
 
 export const deploymentsSchema = z.object({
   id: z.string(),
@@ -680,12 +671,7 @@ export type NewServices = z.infer<typeof newServicesSchema>;
 
 export type ServicesUpdate = z.infer<typeof servicesUpdateSchema>;
 
-export const replicaStatusSchema = z.enum([
-  "pending",
-  "running",
-  "failed",
-  "stopped",
-]);
+export const replicaStatusSchema = z.enum(REPLICA_STATUSES);
 
 export const replicasSchema = z.object({
   id: z.string(),
@@ -693,7 +679,7 @@ export const replicasSchema = z.object({
   replicaIndex: z.number(),
   containerId: z.string().nullable(),
   hostPort: z.number().nullable(),
-  status: z.string(),
+  status: replicaStatusSchema,
   createdAt: z.number(),
 });
 
@@ -703,7 +689,7 @@ export const newReplicasSchema = z.object({
   replicaIndex: z.number(),
   containerId: z.string().nullable(),
   hostPort: z.number().nullable(),
-  status: z.string().optional(),
+  status: replicaStatusSchema.optional(),
   createdAt: z.number().optional(),
 });
 
@@ -713,7 +699,7 @@ export const replicasUpdateSchema = z.object({
   replicaIndex: z.number().optional(),
   containerId: z.string().nullable().optional(),
   hostPort: z.number().nullable().optional(),
-  status: z.string().optional(),
+  status: replicaStatusSchema.optional(),
   createdAt: z.number().optional(),
 });
 

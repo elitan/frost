@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useDeployProject } from "@/hooks/use-projects";
 import type { ProjectLatestDeployment, ProjectListItem } from "@/lib/api";
+import { isInProgressDeploymentStatus } from "@/lib/deployment-statuses";
 import {
   formatProjectResourceBreakdown,
   getProjectResourceSummaryTone,
@@ -77,6 +78,9 @@ function getDeploymentActivityMeta(status: string): {
   label: string;
   className?: string;
 } {
+  if (isInProgressDeploymentStatus(status)) {
+    return { label: "Deploying", className: "text-blue-400" };
+  }
   switch (status) {
     case "running":
       return { label: "Deployed" };
@@ -84,12 +88,6 @@ function getDeploymentActivityMeta(status: string): {
       return { label: "Stopped" };
     case "failed":
       return { label: "Deploy failed", className: "text-red-400/90" };
-    case "pending":
-    case "cloning":
-    case "pulling":
-    case "building":
-    case "deploying":
-      return { label: "Deploying", className: "text-blue-400" };
     default:
       return { label: "Updated" };
   }

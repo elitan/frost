@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { getSetting } from "./auth";
 import { db } from "./db";
+import { ACTIVE_DEPLOYMENT_STATUSES } from "./deployment-statuses";
 import { getDomainsForService } from "./domains";
 import { normalizeGitHubUrl, updatePRComment } from "./github";
 import { newEnvironmentId } from "./id";
@@ -69,19 +70,12 @@ export async function hasExistingDeployment(
   serviceId: string,
   commitSha: string,
 ): Promise<boolean> {
-  const activeStatuses = [
-    "pending",
-    "cloning",
-    "building",
-    "deploying",
-    "running",
-  ] as const;
   const existing = await db
     .selectFrom("deployments")
     .select("id")
     .where("serviceId", "=", serviceId)
     .where("commitSha", "=", commitSha.substring(0, 7))
-    .where("status", "in", [...activeStatuses])
+    .where("status", "in", [...ACTIVE_DEPLOYMENT_STATUSES])
     .executeTakeFirst();
 
   return existing !== undefined;

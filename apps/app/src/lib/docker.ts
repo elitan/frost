@@ -5,6 +5,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { db } from "./db";
+import { ACTIVE_DEPLOYMENT_STATUSES } from "./deployment-statuses";
 import { runCommand } from "./process-runner";
 import { buildDockerRunArgs, shellEscape } from "./shell-escape";
 
@@ -897,14 +898,7 @@ export async function getAvailablePort(
       .selectFrom("deployments")
       .select("hostPort")
       .where("hostPort", "is not", null)
-      .where("status", "in", [
-        "pending",
-        "cloning",
-        "pulling",
-        "building",
-        "deploying",
-        "running",
-      ])
+      .where("status", "in", [...ACTIVE_DEPLOYMENT_STATUSES])
       .execute();
     for (const d of deployments) {
       if (d.hostPort) {
