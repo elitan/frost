@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { ProjectAvatar } from "./_components/project-avatar";
 import { ProjectCard } from "./_components/project-card";
 import { ProjectResourceBadges } from "./_components/project-resource-badges";
+import { ServerHealthStrip } from "./_components/server-health-strip";
 
 type ProjectViewMode = "cards" | "list";
 
@@ -177,6 +178,7 @@ export default function Home() {
 
   return (
     <section className="space-y-6">
+      <ServerHealthStrip />
       {showToolbar && (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative w-full max-w-sm">

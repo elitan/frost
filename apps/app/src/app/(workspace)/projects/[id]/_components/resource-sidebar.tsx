@@ -1,11 +1,8 @@
 "use client";
 
-import { X } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import { MobileNavTrigger } from "@/components/mobile-nav";
 import { StateTabs } from "@/components/state-tabs";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export interface ResourceSidebarTab<T extends string> {
@@ -20,6 +17,8 @@ interface ResourceSidebarProps<T extends string> {
   onClose: () => void;
   title: string;
   icon: React.ReactNode;
+  statusBadge?: React.ReactNode;
+  headerActions?: React.ReactNode;
   tabs: ResourceSidebarTab<T>[];
   activeTab: T;
   onTabChange: (tab: T) => void;
@@ -89,6 +88,8 @@ export function ResourceSidebar<T extends string>({
   onClose,
   title,
   icon,
+  statusBadge,
+  headerActions,
   tabs,
   activeTab,
   onTabChange,
@@ -117,26 +118,21 @@ export function ResourceSidebar<T extends string>({
         entered ? "opacity-100" : "translate-x-3 opacity-0",
       )}
     >
-      <div className="flex h-14 flex-row items-center justify-between border-b border-neutral-800 px-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <MobileNavTrigger className="-mr-1" />
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-800 text-neutral-400">
+      <div className="flex h-12 flex-row items-center justify-between gap-3 border-b border-neutral-800 px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-400">
             {icon}
           </div>
-          <h2 className="truncate text-lg font-semibold text-neutral-200">
+          <h2 className="truncate text-base font-semibold text-neutral-200">
             {title}
           </h2>
+          {statusBadge && <div className="shrink-0">{statusBadge}</div>}
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8"
-          aria-label="Close panel"
-          title="Close (Esc)"
-          onClick={onClose}
-        >
-          <X className="h-4 w-4" />
-        </Button>
+        {headerActions && (
+          <div className="flex shrink-0 items-center gap-2">
+            {headerActions}
+          </div>
+        )}
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col">

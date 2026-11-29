@@ -7,7 +7,6 @@ import { useSaveShortcut } from "@/app/(workspace)/settings/_components/use-save
 import {
   getProjectSettingsPage,
   SettingsMobileTabs,
-  SettingsSidebar,
 } from "./_components/settings-sidebar";
 
 export default function ProjectSettingsLayout({
@@ -26,27 +25,16 @@ export default function ProjectSettingsLayout({
   useSaveShortcut(contentRef);
 
   return (
-    <div className="flex flex-col gap-8 md:flex-row">
-      <div className="md:hidden">
+    <div ref={contentRef} className="mx-auto max-w-3xl space-y-6">
+      <div className="border-b border-neutral-800 pb-3">
         <SettingsMobileTabs
           projectId={projectId}
           activeSection={activeSection}
         />
       </div>
 
-      <aside className="hidden w-48 shrink-0 md:block">
-        <div className="sticky top-4">
-          <SettingsSidebar
-            projectId={projectId}
-            activeSection={activeSection}
-          />
-        </div>
-      </aside>
-
-      <div ref={contentRef} className="min-w-0 max-w-4xl flex-1 space-y-6">
-        <SettingsPageHeader title={page.title} description={page.description} />
-        {children}
-      </div>
+      <SettingsPageHeader title={page.title} description={page.description} />
+      {children}
     </div>
   );
 }

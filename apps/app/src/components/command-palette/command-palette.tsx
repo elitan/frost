@@ -204,6 +204,12 @@ export function CommandPalette({
 
   // These share query keys with the sidebars, so they're usually cached.
   const { data: projects = [] } = useProjects();
+  const { data: environments = [] } = useQuery({
+    ...orpc.environments.list.queryOptions({
+      input: { projectId: projectId ?? "" },
+    }),
+    enabled: open && hasProject && Boolean(projectId),
+  });
   const { data: environment } = useQuery({
     ...orpc.environments.get.queryOptions({ input: { envId } }),
     enabled: open && hasProject && envId.length > 0,
@@ -317,58 +323,105 @@ export function CommandPalette({
       }
       result.push({ id: "actions", heading: "Actions", items: actions });
 
+      if (hasProject && environments.length > 1) {
+        result.push({
+          id: "environments",
+          heading: "Switch environment",
+          items: environments.map(function toEnvItem(env): CommandItem {
+            return {
+              id: `env:${env.id}`,
+              label: env.name,
+              hint: env.id === envId ? "Current" : env.type,
+              keywords: ["environment", "switch", env.type],
+              icon: Layers,
+              href: `/projects/${projectId}/environments/${env.id}`,
+            };
+          }),
+        });
+      }
+
       const navigation: CommandItem[] = [
         {
           id: "nav:home",
-          label: "Home",
-          hint: "All projects",
-          keywords: ["projects", "dashboard", "overview"],
+          label: "All Projects",
+          hint: "Home",
+          keywords: ["projects", "dashboard", "overview", "home"],
           icon: Home,
           href: "/",
         },
+        {
+          id: "nav:monitoring",
+          label: "Server Monitoring",
+          hint: "CPU, RAM & Disk",
+          keywords: [
+            "monitoring",
+            "metrics",
+            "cpu",
+            "memory",
+            "disk",
+            "server",
+          ],
+          icon: Activity,
+          href: "/settings/monitoring",
+        },
       ];
-      if (hasProject) {
-        navigation.push(
-          {
-            id: "nav:project-settings",
-            label: "Project settings",
-            hint: projectName ?? undefined,
-            keywords: ["general", "rename", "configure"],
-            icon: SlidersHorizontal,
-            href: `/projects/${projectId}/settings`,
-          },
-          {
-            id: "nav:project-environments",
-            label: "Environments",
-            hint: projectName ?? undefined,
-            keywords: ["settings", "preview", "production"],
-            icon: Layers,
-            href: `/projects/${projectId}/settings/environments`,
-          },
-          {
-            id: "nav:project-variables",
-            label: "Shared variables",
-            hint: projectName ?? undefined,
-            keywords: ["settings", "env", "environment", "secrets"],
-            icon: Variable,
-            href: `/projects/${projectId}/settings/variables`,
-          },
-        );
-      }
-      for (const page of SETTINGS_PAGES) {
-        navigation.push({
-          id: `nav:settings:${page.id}`,
-          label: page.id === "general" ? "Settings" : page.label,
-          hint: page.id === "general" ? "General" : "Settings",
-          keywords: page.keywords,
-          icon: page.icon,
-          href: page.href,
-        });
-      }
       result.push({
         id: "navigation",
         heading: "Navigation",
         items: navigation,
+      });
+
+      if (hasProject) {
+        result.push({
+          id: "project-settings",
+          heading: projectName
+            ? `Project Settings · ${projectName}`
+            : "Project Settings",
+          items: [
+            {
+              id: "nav:project-settings",
+              label: "General",
+              hint: "Project Settings",
+              keywords: ["project", "settings", "general", "rename", "delete"],
+              icon: SlidersHorizontal,
+              href: `/projects/${projectId}/settings`,
+            },
+            {
+              id: "nav:project-variables",
+              label: "Env vars",
+              hint: "Project Settings",
+              keywords: ["project", "settings", "env", "variables", "secrets"],
+              icon: Variable,
+              href: `/projects/${projectId}/settings/variables`,
+            },
+            {
+              id: "nav:project-environments",
+              label: "Environments",
+              hint: "Project Settings",
+              keywords: ["project", "settings", "preview", "production"],
+              icon: Layers,
+              href: `/projects/${projectId}/settings/environments`,
+            },
+          ],
+        });
+      }
+
+      const serverSettingsItems: CommandItem[] = SETTINGS_PAGES.filter(
+        (page) => page.id !== "monitoring",
+      ).map(function toServerSetting(page) {
+        return {
+          id: `nav:settings:${page.id}`,
+          label: page.label,
+          hint: "Server Settings",
+          keywords: ["server", "frost", ...page.keywords],
+          icon: page.icon,
+          href: page.href,
+        };
+      });
+      result.push({
+        id: "server-settings",
+        heading: "Server Settings",
+        items: serverSettingsItems,
       });
 
       return result;
@@ -378,6 +431,7 @@ export function CommandPalette({
       envId,
       projectId,
       projectName,
+      environments,
       environment?.services,
       databases,
       objectStorages,
