@@ -9,6 +9,7 @@ export interface ServicePortBindingDomain {
 export interface ServicePortBindingInput {
   serviceType: "app" | "database" | "object-storage" | null;
   domains: ServicePortBindingDomain[];
+  hasPublicTcpPorts?: boolean;
   /**
    * For object storage runtimes: whether an object storage row exists and the
    * S3 endpoint it advertises is a domain (true) or the raw
@@ -39,6 +40,9 @@ export function decideServicePortBinding(
 ): PortBinding {
   if (input.serviceType === "object-storage" && input.objectStorage) {
     return input.objectStorage.hasExternalEndpoint ? "loopback" : "all";
+  }
+  if (input.hasPublicTcpPorts) {
+    return "loopback";
   }
   return isServedViaDomain(input.domains) ? "loopback" : "all";
 }

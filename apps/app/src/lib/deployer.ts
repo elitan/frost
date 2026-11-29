@@ -32,6 +32,7 @@ import {
   buildImage,
   createNetwork,
   dockerLogin,
+  type ExtraPortMapping,
   type FileMount,
   getAvailablePort,
   getContainerStatus,
@@ -59,6 +60,7 @@ import {
   injectTokenIntoUrl,
   isGitHubRepo,
 } from "./github";
+import { serializeReplicaPortMappings } from "./host-ports";
 import { detectIcon, detectIconFromImage } from "./icon-detector";
 import { newDeploymentClaimId, newDeploymentId, newReplicaId } from "./id";
 import {
@@ -70,6 +72,12 @@ import {
   decideServicePortBinding,
   describeServicePortBinding,
 } from "./service-port-binding";
+import {
+  getServiceExtraContainerPorts,
+  hasServicePublicPorts,
+  reconcileServicePublicPorts,
+  syncServicePublicPortsFromConfig,
+} from "./service-public-ports";
 import { USER_FACING_SERVICE_TYPES } from "./service-visibility";
 import { shellEscape } from "./shell-escape";
 import { slugify } from "./slugify";
@@ -342,6 +350,7 @@ async function getEffectiveServiceFromRepoConfig(
   deploymentId: string,
   service: Selectable<Services>,
   repoPath: string,
+  isPreview: boolean = false,
 ): Promise<Selectable<Services>> {
   const frostConfigResult = loadFrostConfig(
     repoPath,
@@ -354,6 +363,16 @@ async function getEffectiveServiceFromRepoConfig(
 
   if (frostConfigResult.config) {
     await appendLog(deploymentId, `Using ${frostConfigResult.filename}\n`);
+    if (frostConfigResult.config.public_ports && !isPreview) {
+      await syncServicePublicPortsFromConfig(
+        service.id,
+        frostConfigResult.config.public_ports.map((p) => ({
+          hostPort: p.host_port,
+          containerPort: p.container_port,
+          proxyProtocol: p.proxy_protocol ?? "off",
+        })),
+      );
+    }
     return mergeConfigWithService(service, frostConfigResult.config);
   }
 
@@ -617,9 +636,12 @@ async function getServicePortBinding(
           .executeTakeFirst()
       : undefined;
 
+  const hasPublicTcpPorts = await hasServicePublicPorts(service.id);
+
   const binding = decideServicePortBinding({
     serviceType: service.serviceType,
     domains,
+    hasPublicTcpPorts,
     objectStorage: objectStorage
       ? { hasExternalEndpoint: Boolean(objectStorage.externalEndpoint) }
       : null,
@@ -630,13 +652,18 @@ async function getServicePortBinding(
 
 async function runContainerWithPortRetry(
   replicaId: string,
-  options: Omit<RunContainerOptions, "hostPort">,
+  options: Omit<RunContainerOptions, "hostPort" | "extraPorts">,
+  extraContainerPorts: number[] = [],
   onRetry?: (input: {
     port: number;
     attempt: number;
     reason: "port-conflict" | "name-conflict" | "transient";
   }) => Promise<void>,
-): Promise<{ containerId: string; hostPort: number }> {
+): Promise<{
+  containerId: string;
+  hostPort: number;
+  portMappings: Record<number, number>;
+}> {
   const triedPorts = new Set<number>();
 
   for (let attempt = 0; attempt < MAX_PORT_ATTEMPTS; attempt++) {
@@ -648,10 +675,31 @@ async function runContainerWithPortRetry(
       continue;
     }
 
-    const result = await runContainer({ ...options, hostPort });
+    const extraPorts: ExtraPortMapping[] = [];
+    const portMappings: Record<number, number> = {};
+    for (const containerPort of extraContainerPorts) {
+      const ephemeralHostPort = await getAvailablePort(
+        10000,
+        20000,
+        triedPorts,
+      );
+      triedPorts.add(ephemeralHostPort);
+      extraPorts.push({
+        hostPort: ephemeralHostPort,
+        containerPort,
+        portBinding: "loopback",
+      });
+      portMappings[containerPort] = ephemeralHostPort;
+    }
+
+    const result = await runContainer({
+      ...options,
+      hostPort,
+      extraPorts: extraPorts.length > 0 ? extraPorts : undefined,
+    });
 
     if (result.success) {
-      return { containerId: result.containerId, hostPort };
+      return { containerId: result.containerId, hostPort, portMappings };
     }
 
     await releaseReplicaPortReservation(replicaId, hostPort);
@@ -807,6 +855,7 @@ interface StartReplicasOptions {
   imageName: string;
   containerPort?: number;
   portBinding: PortBinding;
+  extraContainerPorts?: number[];
   runtimeEnvVars: Record<string, string>;
   networkName: string;
   internalHostname: string;
@@ -867,55 +916,59 @@ async function startReplicas(
             }
           : opts.runtimeEnvVars;
 
-      const { containerId: cId, hostPort: hPort } =
-        await runContainerWithPortRetry(
-          replica.id,
-          {
-            imageName: opts.imageName,
-            containerPort: opts.containerPort,
-            portBinding: opts.portBinding,
-            name: replicaContainerName,
-            envVars: replicaEnvVars,
-            network: opts.networkName,
-            hostname: opts.internalHostname,
-            networkAlias: `${opts.internalHostname}.frost.internal`,
-            labels: {
-              ...opts.baseLabels,
-              "frost.deployment.id": opts.deploymentId,
-              "frost.replica.index": String(replica.replicaIndex),
-            },
-            volumes: opts.volumes,
-            fileMounts: opts.fileMounts,
-            entrypoint: opts.entrypoint,
-            command: opts.command,
-            memoryLimit: opts.memoryLimit,
-            cpuLimit: opts.cpuLimit,
-            shutdownTimeout: opts.shutdownTimeout,
-            timeoutMs: opts.getRemainingTimeoutMs(),
+      const {
+        containerId: cId,
+        hostPort: hPort,
+        portMappings,
+      } = await runContainerWithPortRetry(
+        replica.id,
+        {
+          imageName: opts.imageName,
+          containerPort: opts.containerPort,
+          portBinding: opts.portBinding,
+          name: replicaContainerName,
+          envVars: replicaEnvVars,
+          network: opts.networkName,
+          hostname: opts.internalHostname,
+          networkAlias: `${opts.internalHostname}.frost.internal`,
+          labels: {
+            ...opts.baseLabels,
+            "frost.deployment.id": opts.deploymentId,
+            "frost.replica.index": String(replica.replicaIndex),
           },
-          async ({ port, attempt, reason }) => {
-            if (reason === "port-conflict") {
-              await appendLog(
-                opts.deploymentId,
-                `Port ${port} conflict, retrying (attempt ${attempt}/${MAX_PORT_ATTEMPTS})...\n`,
-              );
-              return;
-            }
-
-            if (reason === "name-conflict") {
-              await appendLog(
-                opts.deploymentId,
-                `Container name conflict, retrying (attempt ${attempt}/${MAX_PORT_ATTEMPTS})...\n`,
-              );
-              return;
-            }
-
+          volumes: opts.volumes,
+          fileMounts: opts.fileMounts,
+          entrypoint: opts.entrypoint,
+          command: opts.command,
+          memoryLimit: opts.memoryLimit,
+          cpuLimit: opts.cpuLimit,
+          shutdownTimeout: opts.shutdownTimeout,
+          timeoutMs: opts.getRemainingTimeoutMs(),
+        },
+        opts.extraContainerPorts ?? [],
+        async ({ port, attempt, reason }) => {
+          if (reason === "port-conflict") {
             await appendLog(
               opts.deploymentId,
-              `Transient docker start error, retrying (attempt ${attempt}/${MAX_PORT_ATTEMPTS})...\n`,
+              `Port ${port} conflict, retrying (attempt ${attempt}/${MAX_PORT_ATTEMPTS})...\n`,
             );
-          },
-        );
+            return;
+          }
+
+          if (reason === "name-conflict") {
+            await appendLog(
+              opts.deploymentId,
+              `Container name conflict, retrying (attempt ${attempt}/${MAX_PORT_ATTEMPTS})...\n`,
+            );
+            return;
+          }
+
+          await appendLog(
+            opts.deploymentId,
+            `Transient docker start error, retrying (attempt ${attempt}/${MAX_PORT_ATTEMPTS})...\n`,
+          );
+        },
+      );
 
       startedReplicas.push({
         id: replica.id,
@@ -926,7 +979,12 @@ async function startReplicas(
 
       await db
         .updateTable("replicas")
-        .set({ containerId: cId, hostPort: hPort, status: "running" })
+        .set({
+          containerId: cId,
+          hostPort: hPort,
+          portMappings: serializeReplicaPortMappings(portMappings),
+          status: "running",
+        })
         .where("id", "=", replica.id)
         .execute();
 
@@ -1524,6 +1582,7 @@ async function runServiceDeployment(
         deploymentId,
         service,
         repoPath,
+        environment.type === "preview",
       );
 
       const detectedIcon = detectIcon(
@@ -1712,6 +1771,13 @@ async function runServiceDeployment(
 
     const internalHostname = service.hostname ?? slugify(service.name);
     const replicaCount = effectiveService.replicaCount ?? 1;
+    const extraContainerPorts =
+      environment.type === "preview"
+        ? []
+        : await getServiceExtraContainerPorts(
+            service.id,
+            effectiveService.containerPort ?? 8080,
+          );
 
     const startedReplicas = await startReplicas({
       deploymentId,
@@ -1720,6 +1786,7 @@ async function runServiceDeployment(
       imageName,
       containerPort: effectiveService.containerPort ?? undefined,
       portBinding: await getServicePortBinding(deploymentId, service),
+      extraContainerPorts,
       runtimeEnvVars,
       networkName,
       internalHostname,
@@ -1791,14 +1858,23 @@ async function runServiceDeployment(
       if (syncResult.synced) {
         await appendLog(deploymentId, "Caddy config synced\n");
       }
+      const activePublicPorts = await reconcileServicePublicPorts(service.id, {
+        listenRetries: 1,
+      });
+      if (activePublicPorts > 0) {
+        await appendLog(
+          deploymentId,
+          `Public TCP ports synced (${activePublicPorts} active)\n`,
+        );
+      }
       trafficSwitched = true;
     } catch (err: any) {
       shouldRestoreCurrentDeploymentOnFailure = true;
       const syncErrorMessage =
         err instanceof Error
           ? err.message
-          : String(err ?? "Unknown Caddy sync error");
-      throw new Error(`Failed to sync Caddy config: ${syncErrorMessage}`);
+          : String(err ?? "Unknown traffic switch error");
+      throw new Error(`Failed to switch traffic: ${syncErrorMessage}`);
     }
 
     await finalizeLiveDeployment(
@@ -2149,6 +2225,14 @@ async function runRollbackDeployment(
       return;
     }
 
+    const rollbackExtraContainerPorts =
+      environment.type === "preview"
+        ? []
+        : await getServiceExtraContainerPorts(
+            service.id,
+            sourceDeployment.containerPort ?? service.containerPort ?? 8080,
+          );
+
     const startedReplicas = await startReplicas({
       deploymentId,
       replicaCount,
@@ -2156,6 +2240,7 @@ async function runRollbackDeployment(
       imageName: sourceDeployment.imageName,
       containerPort: sourceDeployment.containerPort ?? undefined,
       portBinding: await getServicePortBinding(deploymentId, service),
+      extraContainerPorts: rollbackExtraContainerPorts,
       runtimeEnvVars,
       networkName,
       internalHostname,
@@ -2209,14 +2294,23 @@ async function runRollbackDeployment(
       if (syncResult.synced) {
         await appendLog(deploymentId, "Caddy config synced\n");
       }
+      const activePublicPorts = await reconcileServicePublicPorts(service.id, {
+        listenRetries: 1,
+      });
+      if (activePublicPorts > 0) {
+        await appendLog(
+          deploymentId,
+          `Public TCP ports synced (${activePublicPorts} active)\n`,
+        );
+      }
       trafficSwitched = true;
     } catch (err: any) {
       shouldRestoreCurrentDeploymentOnFailure = true;
       const syncErrorMessage =
         err instanceof Error
           ? err.message
-          : String(err ?? "Unknown Caddy sync error");
-      throw new Error(`Failed to sync Caddy config: ${syncErrorMessage}`);
+          : String(err ?? "Unknown traffic switch error");
+      throw new Error(`Failed to switch traffic: ${syncErrorMessage}`);
     }
 
     await finalizeLiveDeployment(

@@ -32,6 +32,10 @@ export function newDomainId(): string {
   return buildId("dom");
 }
 
+export function newServicePublicPortId(): string {
+  return buildId("pubp");
+}
+
 export function newRegistryId(): string {
   return buildId("reg");
 }

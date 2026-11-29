@@ -88,6 +88,16 @@ describe("decideServicePortBinding", function describeDecide() {
       }),
     ).toBe("loopback");
   });
+
+  test("binds loopback when public TCP ports are configured", function testPublicTcpPorts() {
+    expect(
+      decideServicePortBinding({
+        serviceType: "app",
+        domains: [],
+        hasPublicTcpPorts: true,
+      }),
+    ).toBe("loopback");
+  });
 });
 
 describe("describeServicePortBinding", function describeLog() {

@@ -119,6 +119,43 @@ export function useServiceVolumes(id: string) {
   );
 }
 
+export function useServicePublicPorts(serviceId: string) {
+  return useQuery({
+    ...orpc.services.listPublicPorts.queryOptions({ input: { serviceId } }),
+    enabled: !!serviceId,
+  });
+}
+
+export function useAddServicePublicPort(serviceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (
+      data: Omit<ContractInputs["services"]["addPublicPort"], "serviceId">,
+    ) => orpc.services.addPublicPort.call({ serviceId, ...data }),
+    onSuccess: async () => {
+      await queryClient.refetchQueries({
+        queryKey: orpc.services.listPublicPorts.key({ input: { serviceId } }),
+      });
+      await queryClient.refetchQueries({
+        queryKey: orpc.services.get.key({ input: { serviceId } }),
+      });
+    },
+  });
+}
+
+export function useRemoveServicePublicPort(serviceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (portId: string) =>
+      orpc.services.removePublicPort.call({ serviceId, portId }),
+    onSuccess: async () => {
+      await queryClient.refetchQueries({
+        queryKey: orpc.services.listPublicPorts.key({ input: { serviceId } }),
+      });
+    },
+  });
+}
+
 export function useDeployments(serviceId: string) {
   return useQuery({
     ...orpc.services.listDeployments.queryOptions({

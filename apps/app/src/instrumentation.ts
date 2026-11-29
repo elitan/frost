@@ -110,6 +110,16 @@ export async function register() {
     await restoreDatabaseTargetGateways();
     console.log("[startup] database target gateways: restored");
 
+    const { restoreAllServicePublicPortGateways } = await import(
+      "./lib/service-public-ports"
+    );
+    const restoredPublicPorts = await restoreAllServicePublicPortGateways();
+    console.log(
+      restoredPublicPorts > 0
+        ? `[startup] service public ports: restored ${restoredPublicPorts} listener(s)`
+        : "[startup] service public ports: none to restore",
+    );
+
     const { startDatabaseTargetPolicyScheduler } = await import(
       "./lib/database-target-policy-scheduler"
     );

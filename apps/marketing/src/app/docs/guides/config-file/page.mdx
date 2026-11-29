@@ -17,6 +17,12 @@ For monorepos, point to your service's config:
 # frost.yaml
 dockerfile: Dockerfile
 port: 3000
+public_ports:
+  - host_port: 25
+    container_port: 25
+    proxy_protocol: v2
+  - host_port: 465
+    container_port: 465
 health_check:
   path: /health
   timeout: 30
@@ -36,6 +42,7 @@ deploy:
 |-------|-------------|
 | `dockerfile` | Path to Dockerfile (relative to repo root) |
 | `port` | Container port the app listens on |
+| `public_ports` | List of fixed public TCP port mappings (`host_port`, `container_port`, optional `proxy_protocol`: `off` or `v2`). Skipped in preview environments |
 | `health_check.path` | HTTP health check endpoint |
 | `health_check.timeout` | Startup timeout in seconds |
 | `resources.memory` | Memory limit (e.g., `256m`, `1g`) |

@@ -89,6 +89,28 @@ describe("buildDockerRunArgs", () => {
     expect(args[args.indexOf("-p") + 1]).toBe("12345:5432");
   });
 
+  test("extraPorts adds additional -p flags on loopback by default", () => {
+    const args = buildDockerRunArgs({
+      imageName: "stalwart:latest",
+      hostPort: 10000,
+      containerPort: 8080,
+      portBinding: "loopback",
+      extraPorts: [
+        { hostPort: 10001, containerPort: 25 },
+        { hostPort: 10002, containerPort: 465, portBinding: "loopback" },
+        { hostPort: 10003, containerPort: 993, portBinding: "all" },
+      ],
+      name: "stalwart",
+    });
+    const portArgs = args.filter((_, i) => i > 0 && args[i - 1] === "-p");
+    expect(portArgs).toEqual([
+      "127.0.0.1:10000:8080",
+      "127.0.0.1:10001:25",
+      "127.0.0.1:10002:465",
+      "10003:993",
+    ]);
+  });
+
   test("env vars are passed as -e flags", () => {
     const args = buildDockerRunArgs({
       imageName: "myimage",

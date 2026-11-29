@@ -10,6 +10,7 @@ export function buildDockerRunArgs(options: RunContainerOptions): string[] {
     hostPort,
     containerPort = 8080,
     portBinding = "loopback",
+    extraPorts,
     name,
     entrypoint,
     envVars,
@@ -53,6 +54,17 @@ export function buildDockerRunArgs(options: RunContainerOptions): string[] {
       ? `${hostPort}:${containerPort}`
       : `127.0.0.1:${hostPort}:${containerPort}`,
   );
+  if (extraPorts) {
+    for (const extra of extraPorts) {
+      const binding = extra.portBinding ?? "loopback";
+      args.push(
+        "-p",
+        binding === "all"
+          ? `${extra.hostPort}:${extra.containerPort}`
+          : `127.0.0.1:${extra.hostPort}:${extra.containerPort}`,
+      );
+    }
+  }
 
   if (network) {
     args.push("--network", network);
