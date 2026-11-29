@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { Domain } from "./api";
-import { getPreferredDomain, getServiceUrl } from "./service-url";
+import {
+  getExternalHref,
+  getPreferredDomain,
+  getServiceUrl,
+} from "./service-url";
 
 function makeDomain(overrides: Partial<Domain> & { domain: string }): Domain {
   return {
@@ -64,6 +68,46 @@ describe("getPreferredDomain", () => {
       makeDomain({ domain: "second.com", isSystem: false, dnsVerified: true }),
     ];
     expect(getPreferredDomain(domains)?.domain).toBe("first.com");
+  });
+
+  test("prefers proxy domain over redirect domain", () => {
+    const domains = [
+      makeDomain({
+        domain: "www.frost.build",
+        type: "redirect",
+        isSystem: false,
+        dnsVerified: true,
+      }),
+      makeDomain({
+        domain: "frost.build",
+        type: "proxy",
+        isSystem: false,
+        dnsVerified: true,
+      }),
+    ];
+    expect(getPreferredDomain(domains)?.domain).toBe("frost.build");
+  });
+});
+
+describe("getExternalHref", () => {
+  test("preserves explicit protocol", () => {
+    expect(getExternalHref("https://frost.build")).toBe("https://frost.build");
+    expect(getExternalHref("http://localhost:3000")).toBe(
+      "http://localhost:3000",
+    );
+  });
+
+  test("uses https for external domains", () => {
+    expect(getExternalHref("frost.build")).toBe("https://frost.build");
+    expect(getExternalHref("app.frost.j4.se")).toBe("https://app.frost.j4.se");
+  });
+
+  test("uses http for host:port and localhost fallbacks", () => {
+    expect(getExternalHref("frost.j4.se:10042")).toBe(
+      "http://frost.j4.se:10042",
+    );
+    expect(getExternalHref("localhost:10042")).toBe("http://localhost:10042");
+    expect(getExternalHref("localhost")).toBe("http://localhost");
   });
 });
 

@@ -34,6 +34,7 @@ import {
   type ProjectResourceSummaryTone,
 } from "@/lib/project-resource-summary";
 import { FALLBACK_ICON, getServiceIcon } from "@/lib/service-logo";
+import { getExternalHref } from "@/lib/service-url";
 import { cn } from "@/lib/utils";
 import { ProjectAvatar } from "./project-avatar";
 
@@ -65,13 +66,6 @@ function extractRepoPath(url: string): string | null {
   const match = url.match(/github\.com[/:]([\w.-]+\/[\w.-]+)/);
   if (match) return match[1].replace(/\.git$/, "");
   return null;
-}
-
-function getExternalHref(runningUrl: string): string {
-  if (/^https?:\/\//i.test(runningUrl)) {
-    return runningUrl;
-  }
-  return `http://${runningUrl}`;
 }
 
 function getDeploymentActivityMeta(status: string): {
