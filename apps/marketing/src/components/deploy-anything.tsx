@@ -1,52 +1,51 @@
 "use client";
 
 import { motion } from "framer-motion";
-import {
-  Box,
-  Database,
-  GitPullRequest,
-  Layers,
-  Lock,
-  Server,
-} from "lucide-react";
+import { Box, Database, HardDrive, Layers, Lock, Server } from "lucide-react";
 import { IconBox } from "./icon-box";
 
 const deployables = [
   {
     icon: Box,
     title: "Any Docker Container",
-    description: "If it has a Dockerfile, Frost runs it.",
+    description:
+      "If it has a Dockerfile, Frost builds and runs it. Configure via UI or frost.yaml.",
   },
   {
     icon: Database,
-    title: "Databases",
-    description: "Postgres, MySQL, MongoDB, Redis. One-click templates.",
+    title: "Managed Databases",
+    description:
+      "Postgres with scale-to-zero and automated S3 backups, plus MySQL, MongoDB, and Redis templates.",
+  },
+  {
+    icon: HardDrive,
+    title: "Managed Object Storage",
+    description:
+      "Built-in S3-compatible buckets and scoped access keys without managing a separate console.",
   },
   {
     icon: Layers,
     title: "Multi-Service Projects",
-    description: "Frontend, API, workers. All connected via Docker network.",
-  },
-  {
-    icon: GitPullRequest,
-    title: "PR Previews",
-    description: "Automatic deployments for every pull request.",
+    description:
+      "Frontend, API, workers, and public TCP ports—all connected over a private Docker network.",
   },
   {
     icon: Lock,
-    title: "Private Images",
-    description: "Pull from GHCR, Docker Hub, or custom registries.",
+    title: "Private Registries",
+    description:
+      "Pull prebuilt images from GHCR, Docker Hub, or any custom container registry.",
   },
   {
     icon: Server,
-    title: "Long-Running Jobs",
-    description: "Workers, queues, background processes. No timeout limits.",
+    title: "Long-Running Jobs & Volumes",
+    description:
+      "Workers, queues, and persistent volumes with CPU/memory limits and no serverless timeouts.",
   },
 ];
 
 export function DeployAnything() {
   return (
-    <section className="pt-24 pb-8 px-6 relative">
+    <section id="features" className="pt-24 pb-8 px-6 relative scroll-mt-20">
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
@@ -69,7 +68,8 @@ export function DeployAnything() {
             Deploy anything
           </h2>
           <p className="text-muted-foreground">
-            Docker-native. No vendor lock-in. Your code, your way.
+            Docker-native. No Kubernetes, no vendor lock-in. Your code, your
+            server.
           </p>
         </motion.div>
 
@@ -86,7 +86,7 @@ export function DeployAnything() {
               <IconBox icon={item.icon} size="md" className="shrink-0" />
               <div>
                 <h3 className="font-medium mb-1">{item.title}</h3>
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground leading-relaxed">
                   {item.description}
                 </p>
               </div>

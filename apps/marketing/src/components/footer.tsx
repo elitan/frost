@@ -2,9 +2,13 @@
 
 import { motion } from "framer-motion";
 import { Github } from "lucide-react";
+import Link from "next/link";
 import { FrostLogo } from "./frost-logo";
 
 export function Footer() {
+  const demoUrl =
+    process.env.NEXT_PUBLIC_DEMO_URL || "https://demo.frost.build";
+
   return (
     <footer className="relative py-16 px-6 border-t border-border">
       <div className="max-w-5xl mx-auto">
@@ -14,26 +18,47 @@ export function Footer() {
           viewport={{ once: true }}
           className="flex flex-col md:flex-row items-center justify-between gap-8"
         >
-          <div className="flex flex-col items-center md:items-start gap-4">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col items-center md:items-start gap-3">
+            <Link href="/" className="flex items-center gap-3">
               <FrostLogo size={28} />
               <span className="font-semibold text-lg">Frost</span>
-            </div>
+            </Link>
             <p className="text-sm text-muted-foreground text-center md:text-left">
-              Open Source Alternative to Vercel, Netlify, Railway, Render and
-              Neon.
+              Self-hosted open source PaaS for your own VPS.
             </p>
           </div>
 
-          <a
-            href="https://github.com/elitan/frost"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors"
-          >
-            <Github size={18} />
-            <span className="text-sm">GitHub</span>
-          </a>
+          <div className="flex flex-wrap items-center justify-center gap-6 text-sm text-muted-foreground">
+            <Link
+              href="/docs"
+              className="hover:text-foreground transition-colors"
+            >
+              Docs
+            </Link>
+            <Link
+              href="/api-reference"
+              className="hover:text-foreground transition-colors"
+            >
+              API
+            </Link>
+            <a
+              href={demoUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-foreground transition-colors"
+            >
+              Live Demo
+            </a>
+            <a
+              href="https://github.com/elitan/frost"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 hover:text-foreground transition-colors"
+            >
+              <Github size={16} />
+              <span>GitHub</span>
+            </a>
+          </div>
         </motion.div>
 
         <motion.div
