@@ -32,12 +32,6 @@ jobs:
           bun-version: latest
       - uses: actions/cache@v4
         with:
-          path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-${{ runner.os }}-${{ runner.arch }}-
-      - uses: actions/cache@v4
-        with:
           path: apps/app/tsconfig.tsbuildinfo
           key: tsbuildinfo-${{ hashFiles('bun.lock', 'apps/app/tsconfig.json', 'apps/app/src/**/*.ts', 'apps/app/src/**/*.tsx') }}
           restore-keys: |
@@ -61,12 +55,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-${{ runner.os }}-${{ runner.arch }}-
       - name: Install dependencies
         run: |
           for attempt in 1 2 3; do
@@ -96,12 +84,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-${{ runner.os }}-${{ runner.arch }}-
       - name: Install dependencies
         run: |
           for attempt in 1 2 3; do
@@ -165,12 +147,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-${{ runner.os }}-${{ runner.arch }}-
       - name: Pre-pull Docker images & install dependencies in parallel
         env:
           PREPULL_IMAGES: ${{ matrix.images }}
@@ -217,19 +193,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-${{ runner.os }}-${{ runner.arch }}-
-      - uses: actions/cache@v4
-        with:
-          path: apps/app/.next/cache
-          key: next-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
-          restore-keys: |
-            next-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
-            next-cache-${{ runner.os }}-${{ runner.arch }}-
       - name: Install dependencies
         run: |
           for attempt in 1 2 3; do
@@ -310,15 +273,6 @@ jobs:
       - uses: actions/checkout@v5
 
       - uses: actions/cache@v4
-        id: bun-cache
-        with:
-          path: /tmp/bun-cache
-          key: bun-cache-linux-${{ matrix.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-linux-${{ matrix.arch }}-
-          save-always: true
-
-      - uses: actions/cache@v4
         id: caddy-cache
         with:
           path: /tmp/ci-cache/caddy
@@ -334,39 +288,42 @@ jobs:
 
       - name: Prepare runner and ZFS pool
         run: |
-          mkdir -p /tmp/bun-cache /tmp/ci-cache
+          mkdir -p /tmp/ci-cache
           sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service >/dev/null 2>&1 || true
 
-          # Pre-configure Docker address pools once so install.sh skips restarting Docker
-          # and we can overlap base-image pulls with install.sh's Next.js build.
-          DOCKER_POOLS='[{"base":"10.0.0.0/8","size":24},{"base":"172.17.0.0/12","size":24},{"base":"192.168.0.0/16","size":24}]'
-          if [ ! -f /etc/docker/daemon.json ] || ! grep -q "default-address-pools" /etc/docker/daemon.json; then
-            if [ -f /etc/docker/daemon.json ]; then
-              sudo jq --argjson pools "$DOCKER_POOLS" '. + {"default-address-pools": $pools}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
-              sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
-            else
-              echo "{\"default-address-pools\": $DOCKER_POOLS}" | jq '.' | sudo tee /etc/docker/daemon.json >/dev/null
+          # Run Docker config/restart + cached activator load + IP lookup in parallel with ZFS apt install
+          (
+            DOCKER_POOLS='[{"base":"10.0.0.0/8","size":24},{"base":"172.17.0.0/12","size":24},{"base":"192.168.0.0/16","size":24}]'
+            if [ ! -f /etc/docker/daemon.json ] || ! grep -q "default-address-pools" /etc/docker/daemon.json; then
+              if [ -f /etc/docker/daemon.json ]; then
+                sudo jq --argjson pools "$DOCKER_POOLS" '. + {"default-address-pools": $pools}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+                sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+              else
+                echo "{\"default-address-pools\": $DOCKER_POOLS}" | jq '.' | sudo tee /etc/docker/daemon.json >/dev/null
+              fi
+              sudo systemctl restart docker
             fi
-            sudo systemctl restart docker
-          fi
+            if [ -f /tmp/ci-cache/activator.tar ]; then
+              sudo docker load -q -i /tmp/ci-cache/activator.tar
+            fi
+          ) &
+          DOCKER_PID=$!
 
-          # Restore cached Caddy binary before install.sh so caddyserver.com download is skipped
+          (
+            curl -4 -fsSL --connect-timeout 3 --max-time 5 https://api.ipify.org \
+              || curl -4 -fsSL --connect-timeout 3 --max-time 5 https://checkip.amazonaws.com
+          ) > /tmp/ci-public-ip &
+          IP_PID=$!
+
           if [ -f /tmp/ci-cache/caddy ]; then
             sudo install -m 755 /tmp/ci-cache/caddy /usr/bin/caddy
           fi
 
-          # Restore cached activator image if apps/activator/** did not change
           if [ -f /tmp/ci-cache/activator.tar ]; then
-            sudo docker load -q -i /tmp/ci-cache/activator.tar
             echo "ACTIVATOR_PREBUILT=1" >> "$GITHUB_ENV"
           else
             echo "ACTIVATOR_PREBUILT=0" >> "$GITHUB_ENV"
           fi
-
-          # Fetch public IP once (with short timeouts) so install.sh never hangs on ifconfig.me
-          PUBLIC_IP=$(curl -4 -fsSL --connect-timeout 3 --max-time 5 https://api.ipify.org \
-            || curl -4 -fsSL --connect-timeout 3 --max-time 5 https://checkip.amazonaws.com)
-          echo "E2E_PUBLIC_IP=$PUBLIC_IP" >> "$GITHUB_ENV"
 
           # Fast Ubuntu-only apt update + zfsutils-linux + loopback pool before install.sh
           # (install.sh auto-detects the single ZFS pool, avoiding a second apt run and frost restart)
@@ -386,6 +343,10 @@ jobs:
           sudo modprobe zfs
           sudo truncate -s 8G /var/lib/frost-zfs-loopback.img
           sudo zpool create -f frostpool /var/lib/frost-zfs-loopback.img
+
+          wait "$DOCKER_PID"
+          wait "$IP_PID"
+          echo "E2E_PUBLIC_IP=$(cat /tmp/ci-public-ip)" >> "$GITHUB_ENV"
 
       - name: Install Frost
         id: install
@@ -414,7 +375,6 @@ jobs:
             FROST_DATABASE_POLICY_INTERVAL_MS=1000 \
             FROST_RECONCILE_INTERVAL_MS=2000 \
             FROST_ACTIVATOR_PREBUILT="$ACTIVATOR_PREBUILT" \
-            BUN_INSTALL_CACHE_DIR=/tmp/bun-cache \
             bash ./install.sh -b "$BRANCH" --create-api-key 2>&1 | tee /tmp/install-output.txt
           API_KEY=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/install-output.txt | grep "API Key:" | awk '{print $3}')
           if [ -z "$API_KEY" ]; then
@@ -430,7 +390,7 @@ jobs:
           if [ ! -f /tmp/ci-cache/activator.tar ] && sudo docker image inspect frost-activator:source >/dev/null 2>&1; then
             sudo docker save frost-activator:source -o /tmp/ci-cache/activator.tar
           fi
-          sudo chown -R "$(id -u):$(id -g)" /tmp/bun-cache /tmp/ci-cache
+          sudo chown -R "$(id -u):$(id -g)" /tmp/ci-cache
 
           sudo bash -c 'git config --global user.email "ci@frost.dev" && git config --global user.name "Frost CI" && git config --global --add safe.directory "*"
             for dir in /opt/frost/apps/app/test/fixtures/*/; do
@@ -458,7 +418,7 @@ jobs:
         env:
           E2E_BRANCH: ${{ github.head_ref || github.ref_name }}
           E2E_LOCAL_ROOT: "1"
-          E2E_BATCH_SIZE: 6
+          E2E_BATCH_SIZE: 8
           E2E_START_STAGGER_SEC: 0
           # install.sh builds/loads the wake proxy for this branch; its groups
           # must run, not skip.
@@ -500,14 +460,6 @@ jobs:
 
       - uses: actions/cache@v4
         with:
-          path: /tmp/bun-cache
-          key: bun-cache-linux-${{ matrix.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-linux-${{ matrix.arch }}-
-          save-always: true
-
-      - uses: actions/cache@v4
-        with:
           path: /tmp/ci-cache/caddy
           key: caddy-v2.10.2-cloudflare-v0.2.4-${{ matrix.arch }}
           save-always: true
@@ -537,7 +489,7 @@ jobs:
         if: steps.release.outputs.skip != 'true'
         id: server
         run: |
-          mkdir -p /tmp/bun-cache /tmp/ci-cache
+          mkdir -p /tmp/ci-cache
           sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service >/dev/null 2>&1 || true
 
           if [ -f /tmp/ci-cache/caddy ]; then
@@ -550,9 +502,11 @@ jobs:
             echo "ACTIVATOR_PREBUILT=0" >> "$GITHUB_ENV"
           fi
 
-          PUBLIC_IP=$(curl -4 -fsSL --connect-timeout 3 --max-time 5 https://api.ipify.org \
-            || curl -4 -fsSL --connect-timeout 3 --max-time 5 https://checkip.amazonaws.com)
-          echo "E2E_PUBLIC_IP=$PUBLIC_IP" >> "$GITHUB_ENV"
+          (
+            curl -4 -fsSL --connect-timeout 3 --max-time 5 https://api.ipify.org \
+              || curl -4 -fsSL --connect-timeout 3 --max-time 5 https://checkip.amazonaws.com
+          ) > /tmp/ci-public-ip &
+          IP_PID=$!
 
           PKGS=()
           command -v sshd >/dev/null 2>&1 || PKGS+=(openssh-server)
@@ -579,6 +533,8 @@ jobs:
           sudo systemctl restart ssh || sudo systemctl restart sshd
           ssh-keyscan -H 127.0.0.1 >> ~/.ssh/known_hosts 2>/dev/null
           ssh root@127.0.0.1 "echo SSH ready"
+          wait "$IP_PID"
+          echo "E2E_PUBLIC_IP=$(cat /tmp/ci-public-ip)" >> "$GITHUB_ENV"
           echo "ip=127.0.0.1" >> "$GITHUB_OUTPUT"
 
       - name: Install Frost from latest release
@@ -599,7 +555,6 @@ jobs:
               FROST_PUBLIC_IP='$E2E_PUBLIC_IP' \
               FROST_SKIP_TYPECHECK=1 \
               FROST_ACTIVATOR_PREBUILT='$ACTIVATOR_PREBUILT' \
-              BUN_INSTALL_CACHE_DIR=/tmp/bun-cache \
               /tmp/install.sh -b '$TAG' --create-api-key" 2>&1 | tee /tmp/install-output.txt || true
 
             API_KEY=$(cat /tmp/install-output.txt | sed 's/\x1b\[[0-9;]*m//g' | grep "API Key:" | awk '{print $3}')
@@ -630,7 +585,7 @@ jobs:
           if [ ! -f /tmp/ci-cache/activator.tar ] && sudo docker image inspect frost-activator:source >/dev/null 2>&1; then
             sudo docker save frost-activator:source -o /tmp/ci-cache/activator.tar
           fi
-          sudo chown -R "$(id -u):$(id -g)" /tmp/bun-cache /tmp/ci-cache
+          sudo chown -R "$(id -u):$(id -g)" /tmp/ci-cache
 
           echo "::add-mask::$API_KEY"
           echo "api_key=$API_KEY" >> $GITHUB_OUTPUT

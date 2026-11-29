@@ -24,21 +24,6 @@ jobs:
         with:
           bun-version: latest
 
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-${{ runner.os }}-${{ runner.arch }}-
-
-      - uses: actions/cache@v4
-        with:
-          path: apps/app/.next/cache
-          key: next-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
-          restore-keys: |
-            next-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
-            next-cache-${{ runner.os }}-${{ runner.arch }}-
-
       - name: Install dependencies
         run: |
           for attempt in 1 2 3; do

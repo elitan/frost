@@ -202,8 +202,10 @@ if [ ! -f "$CADDY_UNIT" ]; then
   # the Caddyfile on first boot. No ExecReload: `caddy reload` needs a config
   # file, and reloading the Caddyfile would wipe Frost's routes.
   groupadd --system caddy 2>/dev/null || true
-  timer "Creating caddy user..."
-  useradd --system --no-log-init --gid caddy --create-home --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy 2>/dev/null || true
+  # Use --no-create-home to avoid copying /etc/skel (can be multi-GB on CI runners)
+  useradd --system --no-log-init --gid caddy --no-create-home --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy 2>/dev/null || true
+  mkdir -p /var/lib/caddy
+  chown caddy:caddy /var/lib/caddy
 
   cat > "$CADDY_UNIT" << 'CADDY_SERVICE'
 [Unit]
@@ -228,7 +230,6 @@ WantedBy=multi-user.target
 CADDY_SERVICE
 
   mkdir -p /etc/caddy
-  timer "Enabling Caddy service..."
   systemctl daemon-reload
   systemctl enable caddy
 elif grep -q '^ExecStart=/usr/bin/caddy run --environ --config /etc/caddy/Caddyfile$' "$CADDY_UNIT"; then

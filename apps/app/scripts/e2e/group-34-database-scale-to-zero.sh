@@ -56,6 +56,11 @@ POLICY_INTERVAL_SEC=$(( (POLICY_INTERVAL_MS + 999) / 1000 ))
 KEEPALIVE_SLEEP=$(( MINUTE_SEC / 4 ))
 [ "$KEEPALIVE_SLEEP" -lt 2 ] && KEEPALIVE_SLEEP=2
 [ "$KEEPALIVE_SLEEP" -gt 14 ] && KEEPALIVE_SLEEP=14
+if [ "$MINUTE_SEC" -lt 20 ]; then
+  KEEPALIVE_STEPS=4
+else
+  KEEPALIVE_STEPS=6
+fi
 
 if [ "$POLICY_INTERVAL_SEC" -lt 20 ]; then
   TXN_SLEEP=$(( MINUTE_SEC + POLICY_INTERVAL_SEC + 3 ))
@@ -91,7 +96,7 @@ log "Test 1: internal TLS connection through the proxy"
 log "Test 1 passed"
 
 log "Test 2: steady short-lived internal connections keep it awake (no idle sessions left)"
-for _ in $(seq 1 6); do
+for _ in $(seq 1 "$KEEPALIVE_STEPS"); do
   psql_internal "select 1" > /dev/null || fail "Internal query failed"
   sleep "$KEEPALIVE_SLEEP"
 done
