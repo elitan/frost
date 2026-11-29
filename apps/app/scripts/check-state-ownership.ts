@@ -20,8 +20,7 @@ const BASELINE_PATH = join(import.meta.dir, "state-ownership-baseline.json");
 /** table.column (camelCase, as written in Kysely) → files allowed to write it. */
 const OWNED_COLUMNS: Record<string, readonly string[]> = {
   "deployments.status": ["src/lib/deployment-status.ts"],
-  // No owner module yet: every write is baseline debt.
-  "replicas.status": [],
+  "replicas.status": ["src/lib/replica-status.ts"],
   "services.sleepingSince": ["src/lib/service-scale-to-zero.ts"],
   "services.currentDeploymentId": ["src/lib/deployer.ts"],
   "databaseTargets.lifecycleStatus": ["src/lib/database-runtime.ts"],

@@ -153,6 +153,7 @@ interface FakeDocker {
   healthy: boolean;
   syncError: Error | null;
   activators: string[];
+  stoppedActivators: string[];
 }
 
 function installFakes(now: () => number): FakeDocker {
@@ -164,6 +165,7 @@ function installFakes(now: () => number): FakeDocker {
     healthy: true,
     syncError: null,
     activators: [],
+    stoppedActivators: [],
   };
   setScaleToZeroDepsForTests({
     getNow: now,
@@ -183,6 +185,9 @@ function installFakes(now: () => number): FakeDocker {
     },
     startActivator: async (serviceId) => {
       fake.activators.push(serviceId);
+    },
+    stopActivator: async (serviceId) => {
+      fake.stoppedActivators.push(serviceId);
     },
     reconcileActivators: async () => {},
   });
@@ -398,6 +403,21 @@ describe("scale-to-zero lifecycle", () => {
     fake.healthy = true;
     await ensureServiceAwake(f.serviceId);
     expect((await getService(f.serviceId)).sleepingSince).toBeNull();
+    expect(fake.stoppedActivators).toEqual([f.serviceId]);
+  });
+
+  test("activator-triggered wake does not stop the activator prematurely", async () => {
+    const now = Date.now();
+    const f = await fixture({
+      scaleToZeroMinutes: 1,
+      liveSince: now - 5 * MINUTE,
+    });
+    const fake = installFakes(() => now);
+    await sleepService(f.serviceId, { force: true });
+
+    await ensureServiceAwake(f.serviceId, { fromActivator: true });
+    expect((await getService(f.serviceId)).sleepingSince).toBeNull();
+    expect(fake.stoppedActivators).toEqual([]);
   });
 
   test("routes a sleeping service's domain to the wake server in Caddy", async () => {

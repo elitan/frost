@@ -297,3 +297,20 @@ describe("loadFrostConfig path safety", () => {
     }
   });
 });
+
+describe("parseFrostConfig strictness and integer bounds", () => {
+  test("rejects fractional integer fields", () => {
+    expect(() => parseFrostConfig("port: 3000.5\n")).toThrow();
+    expect(() => parseFrostConfig("deploy:\n  replicas: 2.5\n")).toThrow();
+    expect(() => parseFrostConfig("deploy:\n  drain_timeout: 5.5\n")).toThrow();
+    expect(() =>
+      parseFrostConfig("health_check:\n  timeout: 10.5\n"),
+    ).toThrow();
+  });
+
+  test("rejects unknown keys inside nested blocks", () => {
+    expect(() => parseFrostConfig("deploy:\n  replica: 2\n")).toThrow();
+    expect(() => parseFrostConfig("resources:\n  mem: 512m\n")).toThrow();
+    expect(() => parseFrostConfig("health_check:\n  url: /ok\n")).toThrow();
+  });
+});

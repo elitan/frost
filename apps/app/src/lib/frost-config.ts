@@ -13,7 +13,7 @@ import {
 export const frostConfigSchema = z
   .object({
     dockerfile: z.string().optional(),
-    port: z.number().min(1).max(65535).optional(),
+    port: z.number().int().min(1).max(65535).optional(),
     public_ports: z
       .array(
         z
@@ -28,8 +28,9 @@ export const frostConfigSchema = z
     health_check: z
       .object({
         path: z.string().optional(),
-        timeout: z.number().min(1).max(300).optional(),
+        timeout: z.number().int().min(1).max(300).optional(),
       })
+      .strict()
       .optional(),
     resources: z
       .object({
@@ -39,12 +40,13 @@ export const frostConfigSchema = z
           .optional(),
         cpu: z.number().min(0.1).max(64).optional(),
       })
+      .strict()
       .optional(),
     deploy: z
       .object({
-        drain_timeout: z.number().min(0).max(300).optional(),
-        shutdown_timeout: z.number().min(1).max(300).optional(),
-        replicas: z.number().min(1).max(10).optional(),
+        drain_timeout: z.number().int().min(0).max(300).optional(),
+        shutdown_timeout: z.number().int().min(1).max(300).optional(),
+        replicas: z.number().int().min(1).max(10).optional(),
         // Minutes without traffic before the service sleeps; false disables.
         scale_to_zero_minutes: z
           .union([
@@ -57,6 +59,7 @@ export const frostConfigSchema = z
           ])
           .optional(),
       })
+      .strict()
       .optional(),
   })
   .strict();

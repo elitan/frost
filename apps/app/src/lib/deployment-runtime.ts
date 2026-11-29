@@ -17,6 +17,7 @@ import {
   stopContainer as stopContainerDefault,
   stopContainersByLabel as stopContainersByLabelDefault,
 } from "./docker";
+import { setDeploymentReplicasStatus } from "./replica-status";
 import {
   getServiceRuntimeState,
   type ServiceRuntimeStatus,
@@ -155,11 +156,7 @@ async function markDeploymentTimedOut(
   }
 
   await stopDeploymentContainers(deployment.id);
-  await db
-    .updateTable("replicas")
-    .set({ status: "failed" })
-    .where("deploymentId", "=", deployment.id)
-    .execute();
+  await setDeploymentReplicasStatus(deployment.id, "failed");
   return true;
 }
 
@@ -182,6 +179,8 @@ async function markDeploymentStopped(deployment: {
     if (!transitioned) {
       return false;
     }
+
+    await setDeploymentReplicasStatus(deployment.id, "stopped", trx);
 
     await trx
       .updateTable("services")

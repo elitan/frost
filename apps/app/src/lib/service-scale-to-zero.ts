@@ -10,6 +10,7 @@ import { withLock } from "./keyed-lock";
 import {
   reconcileServiceActivators as reconcileServiceActivatorsDefault,
   startServiceActivator as startServiceActivatorDefault,
+  stopServiceActivator as stopServiceActivatorDefault,
 } from "./service-activator";
 
 const DEFAULT_CHECK_INTERVAL_MS = 30_000;
@@ -50,6 +51,7 @@ interface Deps {
   waitForHealthy: typeof waitForHealthyDefault;
   syncCaddyConfig: () => Promise<unknown>;
   startActivator: (serviceId: string) => Promise<void>;
+  stopActivator: (serviceId: string) => Promise<void>;
   reconcileActivators: () => Promise<void>;
 }
 
@@ -61,6 +63,7 @@ const defaultDeps: Deps = {
   waitForHealthy: waitForHealthyDefault,
   syncCaddyConfig: syncCaddyConfigDefault,
   startActivator: startServiceActivatorDefault,
+  stopActivator: stopServiceActivatorDefault,
   reconcileActivators: () =>
     reconcileServiceActivatorsDefault(
       function withServiceLock(serviceId, task) {
@@ -368,7 +371,10 @@ async function stopAfterFailedWake(service: ScaleToZeroService): Promise<void> {
   }
 }
 
-async function wakeServiceLocked(serviceId: string): Promise<number[]> {
+async function wakeServiceLocked(
+  serviceId: string,
+  options?: { fromActivator?: boolean },
+): Promise<number[]> {
   const service = await getScaleToZeroService(serviceId);
   if (!service || service.containers.length === 0) {
     throw new ServiceWakeError("Service has no running deployment");
@@ -433,6 +439,18 @@ async function wakeServiceLocked(serviceId: string): Promise<number[]> {
     // The wake server keeps proxying until the Caddy reconciler catches up.
     console.error("[scale-to-zero] Caddy sync after wake failed", error);
   }
+  if (!options?.fromActivator) {
+    // Stand-in only self-exits when woken via its own TCP path; remove it
+    // after HTTP/API wakes so it does not stay on internal DNS forever.
+    try {
+      await deps.stopActivator(serviceId);
+    } catch (error) {
+      console.error("[scale-to-zero] Failed to stop activator after wake", {
+        serviceId,
+        error,
+      });
+    }
+  }
   console.log(`[scale-to-zero] Service ${serviceId} is awake`);
   return ports;
 }
@@ -441,13 +459,16 @@ async function wakeServiceLocked(serviceId: string): Promise<number[]> {
  * Makes sure a service's containers are running and healthy, starting them
  * if it is asleep. Concurrent callers share one wake. Returns host ports.
  */
-export function ensureServiceAwake(serviceId: string): Promise<number[]> {
+export function ensureServiceAwake(
+  serviceId: string,
+  options?: { fromActivator?: boolean },
+): Promise<number[]> {
   const existing = wakesInFlight.get(serviceId);
   if (existing) {
     return existing;
   }
   const wake = withLock(lockKey(serviceId), function wakeLocked() {
-    return wakeServiceLocked(serviceId);
+    return wakeServiceLocked(serviceId, options);
   }).finally(function clearInFlight() {
     wakesInFlight.delete(serviceId);
   });

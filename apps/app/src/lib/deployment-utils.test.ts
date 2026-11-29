@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Deployment } from "@/lib/api";
+import { parseImageTag } from "./deployer";
 import { getCurrentDeployment } from "./deployment-utils";
 
 function deployment(id: string, status: string): Deployment {
@@ -49,5 +50,18 @@ describe("getCurrentDeployment", () => {
     ]);
 
     expect(result?.id).toBe("d-3");
+  });
+});
+
+describe("parseImageTag", () => {
+  test("parses tags with and without registry ports", () => {
+    expect(parseImageTag("nginx:1.27-alpine")).toBe("1.27-alpine");
+    expect(parseImageTag("nginx")).toBe("latest");
+    expect(parseImageTag("registry.example.com:5000/app:v1")).toBe("v1");
+    expect(parseImageTag("localhost:5000/org/app")).toBe("latest");
+    expect(parseImageTag("registry.example.com:5000/app:v2@sha256:abc")).toBe(
+      "v2",
+    );
+    expect(parseImageTag("ghcr.io/org/app@sha256:abc")).toBe("latest");
   });
 });

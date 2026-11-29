@@ -74,14 +74,21 @@ import {
 } from "./preview-env-vars";
 import { runCommand } from "./process-runner";
 import {
+  setDeploymentReplicasStatus,
+  setReplicaStatus,
+} from "./replica-status";
+import { stopServiceActivator } from "./service-activator";
+import {
   decideServicePortBinding,
   describeServicePortBinding,
 } from "./service-port-binding";
 import {
   getServiceExtraContainerPorts,
   hasServicePublicPorts,
+  type PublicPortInput,
   reconcileServicePublicPorts,
   syncServicePublicPortsFromConfig,
+  validateServicePublicPortsFromConfig,
 } from "./service-public-ports";
 import { USER_FACING_SERVICE_TYPES } from "./service-visibility";
 import { shellEscape } from "./shell-escape";
@@ -279,12 +286,8 @@ async function markDeploymentFailedAndRestoreCurrentServiceDeployment(
   errorMessage: string,
 ): Promise<void> {
   await stopDeploymentContainers(deploymentId);
+  await setDeploymentReplicasStatus(deploymentId, "failed");
 
-  await db
-    .updateTable("replicas")
-    .set({ status: "failed" })
-    .where("deploymentId", "=", deploymentId)
-    .execute();
   const finishedAt = Date.now();
   await db.transaction().execute(async function onFail(trx) {
     await transitionDeploymentStatus(
@@ -299,8 +302,23 @@ async function markDeploymentFailedAndRestoreCurrentServiceDeployment(
       .updateTable("services")
       .set({ currentDeploymentId: previousDeploymentId })
       .where("id", "=", serviceId)
+      .where("currentDeploymentId", "=", deploymentId)
       .execute();
   });
+
+  try {
+    await syncCaddyConfigFn();
+  } catch (err) {
+    console.warn("Failed to re-sync Caddy after restoring deployment:", err);
+  }
+  try {
+    await reconcileServicePublicPorts(serviceId, { listenRetries: 1 });
+  } catch (err) {
+    console.warn(
+      "Failed to re-sync public ports after restoring deployment:",
+      err,
+    );
+  }
 }
 
 async function appendLog(
@@ -359,12 +377,27 @@ function redactGitCredentials(text: string, token?: string | null): string {
   return redacted.replace(/(x-access-token:)[^@\s]+(@)/gi, "$1[REDACTED]$2");
 }
 
+interface RepoConfigResult {
+  service: Selectable<Services>;
+  desiredPublicPorts?: PublicPortInput[];
+}
+
+export function parseImageTag(imageName: string): string {
+  const withoutDigest = imageName.split("@")[0] ?? imageName;
+  const lastSlash = withoutDigest.lastIndexOf("/");
+  const lastColon = withoutDigest.lastIndexOf(":");
+  if (lastColon > lastSlash) {
+    return withoutDigest.slice(lastColon + 1) || "latest";
+  }
+  return "latest";
+}
+
 async function getEffectiveServiceFromRepoConfig(
   deploymentId: string,
   service: Selectable<Services>,
   repoPath: string,
   isPreview: boolean = false,
-): Promise<Selectable<Services>> {
+): Promise<RepoConfigResult> {
   const frostConfigResult = loadFrostConfig(
     repoPath,
     service.frostFilePath ?? "frost.yaml",
@@ -396,20 +429,22 @@ async function getEffectiveServiceFromRepoConfig(
         );
       }
     }
+    let desiredPublicPorts: PublicPortInput[] | undefined;
     if (frostConfigResult.config.public_ports && !isPreview) {
-      await syncServicePublicPortsFromConfig(
+      desiredPublicPorts = frostConfigResult.config.public_ports.map((p) => ({
+        hostPort: p.host_port,
+        containerPort: p.container_port,
+        proxyProtocol: p.proxy_protocol ?? "off",
+      }));
+      await validateServicePublicPortsFromConfig(
         service.id,
-        frostConfigResult.config.public_ports.map((p) => ({
-          hostPort: p.host_port,
-          containerPort: p.container_port,
-          proxyProtocol: p.proxy_protocol ?? "off",
-        })),
+        desiredPublicPorts,
       );
     }
-    return merged;
+    return { service: merged, desiredPublicPorts };
   }
 
-  return service;
+  return { service };
 }
 
 async function getEffectiveServiceForRollback(
@@ -417,9 +452,10 @@ async function getEffectiveServiceForRollback(
   service: Selectable<Services>,
   branch: string | null | undefined,
   timeoutMs: number,
-): Promise<Selectable<Services>> {
+  isPreview: boolean = false,
+): Promise<RepoConfigResult> {
   if (service.deployType !== "repo" || !service.repoUrl || !branch) {
-    return service;
+    return { service };
   }
 
   const repoPath = join(REPOS_PATH, `${deploymentId}-rollback`);
@@ -475,6 +511,7 @@ async function getEffectiveServiceForRollback(
       deploymentId,
       service,
       repoPath,
+      isPreview,
     );
   } finally {
     if (existsSync(repoPath)) {
@@ -610,10 +647,20 @@ async function tryReserveReplicaPort(
         eb.exists(
           eb
             .selectFrom("replicas as activeReplicas")
+            .innerJoin(
+              "deployments as replicaDeployments",
+              "replicaDeployments.id",
+              "activeReplicas.deploymentId",
+            )
             .select("activeReplicas.id")
             .where("activeReplicas.id", "!=", replicaId)
             .where("activeReplicas.hostPort", "=", hostPort)
-            .where("activeReplicas.status", "in", ["pending", "running"]),
+            .where("activeReplicas.status", "in", ["pending", "running"])
+            .where(
+              "replicaDeployments.status",
+              "in",
+              ACTIVE_DEPLOYMENT_STATUSES,
+            ),
         ),
       ),
     )
@@ -751,9 +798,9 @@ async function runContainerWithPortRetry(
       throw new Error(error || "Failed to start container");
     }
 
-    if (isNameConflict) {
-      await stopContainer(options.name);
-    }
+    // Clean up any Created/stopped container left behind by a port or name
+    // conflict before retrying with the same container name.
+    await stopContainer(options.name);
 
     if (onRetry) {
       const reason = isPortConflict
@@ -1040,11 +1087,7 @@ async function startReplicas(
   } catch (err) {
     for (const r of startedReplicas) {
       await stopContainer(r.containerId);
-      await db
-        .updateTable("replicas")
-        .set({ status: "failed" })
-        .where("id", "=", r.id)
-        .execute();
+      await setReplicaStatus(r.id, "failed");
     }
     throw err;
   }
@@ -1069,7 +1112,6 @@ async function healthCheckReplicas(
       Math.floor(getRemainingTimeoutMs() / 1000),
     ),
   );
-  const hitDeployTimeout = timeoutSeconds < configuredTimeoutSeconds;
 
   if (replicaCount > 1) {
     await appendLog(
@@ -1097,10 +1139,6 @@ async function healthCheckReplicas(
 
   const failedReplicas = healthResults.filter((r) => !r.isHealthy);
   if (failedReplicas.length > 0) {
-    if (hitDeployTimeout) {
-      throw new Error(getDeployTimeoutError());
-    }
-
     for (const failed of failedReplicas) {
       const containerStatus = await getContainerStatus(failed.containerId);
       await appendLog(
@@ -1127,6 +1165,9 @@ async function healthCheckReplicas(
           `Could not get logs for replica ${failed.index}\n`,
         );
       }
+    }
+    if (getRemainingTimeoutMs() <= 0) {
+      throw new Error(getDeployTimeoutError());
     }
     throw new Error(
       `${failedReplicas.length}/${replicaCount} replica(s) failed health check`,
@@ -1173,6 +1214,27 @@ async function drainPreviousDeployments(
 
   if (previousDeployments.length === 0) return;
 
+  // Snapshot container IDs before sleeping so a rollback that starts fresh
+  // containers for `prev.id` during the drain wait is never killed.
+  const previousSnapshots = await Promise.all(
+    previousDeployments.map(async (prev) => {
+      const oldReplicas = await db
+        .selectFrom("replicas")
+        .select("containerId")
+        .where("deploymentId", "=", prev.id)
+        .where("containerId", "is not", null)
+        .execute();
+      const replicaContainerIds = oldReplicas
+        .map((r) => r.containerId)
+        .filter((id): id is string => Boolean(id));
+      return {
+        id: prev.id,
+        containerId: prev.containerId,
+        replicaContainerIds,
+      };
+    }),
+  );
+
   if (await isDeploymentCancelled(deploymentId)) return;
 
   if (drainTimeout > 0) {
@@ -1190,41 +1252,41 @@ async function drainPreviousDeployments(
     `Stopping old container (SIGTERM, ${shutdownTimeout}s timeout)...\n`,
   );
 
-  for (const prev of previousDeployments) {
+  const currentService = await db
+    .selectFrom("services")
+    .select("currentDeploymentId")
+    .where("id", "=", serviceId)
+    .executeTakeFirst();
+
+  for (const prev of previousSnapshots) {
     // A previous deployment may have been rolled back to during the drain
     // wait; its containers are then live again and must not be stopped.
-    const stillRunning = await db
+    if (currentService?.currentDeploymentId === prev.id) continue;
+
+    const currentDep = await db
       .selectFrom("deployments")
-      .select("id")
+      .select(["id", "containerId"])
       .where("id", "=", prev.id)
       .where("status", "=", "running")
       .executeTakeFirst();
-    if (!stillRunning) continue;
+    if (!currentDep) continue;
+    if (currentDep.containerId !== prev.containerId) continue;
 
-    const oldReplicas = await db
-      .selectFrom("replicas")
-      .select("containerId")
-      .where("deploymentId", "=", prev.id)
-      .where("containerId", "is not", null)
-      .execute();
-
-    if (oldReplicas.length > 0) {
-      for (const r of oldReplicas) {
-        if (r.containerId) {
-          await stopOldContainer(r.containerId);
-        }
+    if (prev.replicaContainerIds.length > 0) {
+      for (const oldContainerId of prev.replicaContainerIds) {
+        await stopOldContainer(oldContainerId);
       }
-      await db
-        .updateTable("replicas")
-        .set({ status: "stopped" })
-        .where("deploymentId", "=", prev.id)
-        .execute();
+      await setDeploymentReplicasStatus(prev.id, "stopped");
     } else if (prev.containerId) {
       await stopOldContainer(prev.containerId);
     }
-    await transitionDeploymentStatus(prev.id, ["running"], "stopped", {
-      finishedAt: Date.now(),
-    });
+    await transitionDeploymentStatus(
+      prev.id,
+      ["running"],
+      "stopped",
+      { finishedAt: Date.now() },
+      prev.containerId ? { expectedContainerId: prev.containerId } : {},
+    );
   }
 }
 
@@ -1449,13 +1511,14 @@ async function runServiceDeployment(
   try {
     let imageName: string;
     let effectiveService = service;
+    let desiredPublicPorts: PublicPortInput[] | undefined;
 
     if (service.deployType === "image") {
       if (!service.imageUrl) {
         throw new Error("Image URL is required for image deployments");
       }
       imageName = service.imageUrl;
-      const imageTag = imageName.split(":")[1] || "latest";
+      const imageTag = parseImageTag(imageName);
 
       await advanceDeploymentStatus(deploymentId, "pulling");
 
@@ -1618,12 +1681,14 @@ async function runServiceDeployment(
         await stripCloneCredentials(repoPath, service.repoUrl);
       }
 
-      effectiveService = await getEffectiveServiceFromRepoConfig(
+      const repoConfig = await getEffectiveServiceFromRepoConfig(
         deploymentId,
         service,
         repoPath,
         environment.type === "preview",
       );
+      effectiveService = repoConfig.service;
+      desiredPublicPorts = repoConfig.desiredPublicPorts;
 
       const detectedIcon = detectIcon(
         repoPath,
@@ -1770,6 +1835,12 @@ async function runServiceDeployment(
       await appendLog(deploymentId, "SSL enabled for postgres\n");
     }
 
+    const hasPublicPorts =
+      environment.type !== "preview" &&
+      (desiredPublicPorts !== undefined
+        ? desiredPublicPorts.length > 0
+        : await hasServicePublicPorts(service.id));
+
     await db
       .updateTable("deployments")
       .set({
@@ -1779,7 +1850,7 @@ async function runServiceDeployment(
         healthCheckTimeout: effectiveService.healthCheckTimeout,
         volumes: service.volumes,
         scaleToZeroMinutes:
-          service.serviceType === "app"
+          service.serviceType === "app" && !hasPublicPorts
             ? effectiveService.scaleToZeroMinutes
             : null,
       })
@@ -1811,13 +1882,22 @@ async function runServiceDeployment(
 
     const internalHostname = service.hostname ?? slugify(service.name);
     const replicaCount = effectiveService.replicaCount ?? 1;
+    const primaryContainerPort = effectiveService.containerPort ?? 8080;
     const extraContainerPorts =
       environment.type === "preview"
         ? []
-        : await getServiceExtraContainerPorts(
-            service.id,
-            effectiveService.containerPort ?? 8080,
-          );
+        : desiredPublicPorts !== undefined
+          ? Array.from(
+              new Set(
+                desiredPublicPorts
+                  .map((p) => p.containerPort)
+                  .filter((p) => p !== primaryContainerPort),
+              ),
+            )
+          : await getServiceExtraContainerPorts(
+              service.id,
+              primaryContainerPort,
+            );
 
     const startedReplicas = await startReplicas({
       deploymentId,
@@ -1837,7 +1917,7 @@ async function runServiceDeployment(
       command,
       memoryLimit: effectiveService.memoryLimit ?? undefined,
       cpuLimit: effectiveService.cpuLimit ?? undefined,
-      shutdownTimeout: service.shutdownTimeout ?? undefined,
+      shutdownTimeout: effectiveService.shutdownTimeout ?? undefined,
       getRemainingTimeoutMs,
     });
 
@@ -1873,6 +1953,7 @@ async function runServiceDeployment(
       await cleanupCancelledDeployment(deploymentId);
       return;
     }
+    shouldRestoreCurrentDeploymentOnFailure = true;
 
     await appendLog(
       deploymentId,
@@ -1898,6 +1979,9 @@ async function runServiceDeployment(
       if (syncResult.synced) {
         await appendLog(deploymentId, "Caddy config synced\n");
       }
+      if (desiredPublicPorts !== undefined) {
+        await syncServicePublicPortsFromConfig(service.id, desiredPublicPorts);
+      }
       const activePublicPorts = await reconcileServicePublicPorts(service.id, {
         listenRetries: 1,
       });
@@ -1908,6 +1992,7 @@ async function runServiceDeployment(
         );
       }
       trafficSwitched = true;
+      shouldRestoreCurrentDeploymentOnFailure = false;
     } catch (err: any) {
       shouldRestoreCurrentDeploymentOnFailure = true;
       const syncErrorMessage =
@@ -1981,6 +2066,16 @@ async function finalizeLiveDeployment(
   drainTimeout: number,
   shutdownTimeout: number,
 ): Promise<void> {
+  try {
+    await stopServiceActivator(serviceId);
+  } catch (err) {
+    await logPostSwitchWarning(
+      deploymentId,
+      "Failed to stop standby activator",
+      err,
+    );
+  }
+
   try {
     await updateRollbackEligible(serviceId);
   } catch (err) {
@@ -2130,12 +2225,15 @@ export async function rollbackDeployment(
   }
 
   return withServiceDeploymentLock(service.id, async function rollbackTask() {
-    const current = await db
+    const lockedService = await db
       .selectFrom("services")
-      .select("currentDeploymentId")
+      .selectAll()
       .where("id", "=", service.id)
       .executeTakeFirst();
-    if (current?.currentDeploymentId === deploymentId) {
+    if (!lockedService) {
+      throw new Error("Service not found");
+    }
+    if (lockedService.currentDeploymentId === deploymentId) {
       throw new Error("Deployment is already running");
     }
 
@@ -2160,7 +2258,7 @@ export async function rollbackDeployment(
     runRollbackDeployment(
       deploymentId,
       targetDeployment,
-      service,
+      lockedService,
       environment,
       project,
       claim,
@@ -2245,13 +2343,17 @@ async function runRollbackDeployment(
     }
 
     let effectiveService = service;
+    let desiredPublicPorts: PublicPortInput[] | undefined;
     try {
-      effectiveService = await getEffectiveServiceForRollback(
+      const repoConfig = await getEffectiveServiceForRollback(
         deploymentId,
         service,
         sourceDeployment.gitBranch ?? service.branch,
         getRemainingTimeoutMs(),
+        environment.type === "preview",
       );
+      effectiveService = repoConfig.service;
+      desiredPublicPorts = repoConfig.desiredPublicPorts;
     } catch (err: any) {
       await appendLog(
         deploymentId,
@@ -2259,19 +2361,30 @@ async function runRollbackDeployment(
       );
     }
     const internalHostname = service.hostname ?? slugify(service.name);
-    const replicaCount = service.replicaCount ?? 1;
+    const replicaCount = effectiveService.replicaCount ?? 1;
+    const commandOptions = buildContainerCommandOptions(service.command);
 
     if (await isDeploymentCancelled(deploymentId, claim)) {
       return;
     }
 
+    const primaryContainerPort =
+      sourceDeployment.containerPort ?? effectiveService.containerPort ?? 8080;
     const rollbackExtraContainerPorts =
       environment.type === "preview"
         ? []
-        : await getServiceExtraContainerPorts(
-            service.id,
-            sourceDeployment.containerPort ?? service.containerPort ?? 8080,
-          );
+        : desiredPublicPorts !== undefined
+          ? Array.from(
+              new Set(
+                desiredPublicPorts
+                  .map((p) => p.containerPort)
+                  .filter((p) => p !== primaryContainerPort),
+              ),
+            )
+          : await getServiceExtraContainerPorts(
+              service.id,
+              primaryContainerPort,
+            );
 
     const startedReplicas = await startReplicas({
       deploymentId,
@@ -2285,9 +2398,11 @@ async function runRollbackDeployment(
       networkName,
       internalHostname,
       baseLabels,
-      memoryLimit: service.memoryLimit ?? undefined,
-      cpuLimit: service.cpuLimit ?? undefined,
-      shutdownTimeout: service.shutdownTimeout ?? undefined,
+      entrypoint: commandOptions.entrypoint,
+      command: commandOptions.command,
+      memoryLimit: effectiveService.memoryLimit ?? undefined,
+      cpuLimit: effectiveService.cpuLimit ?? undefined,
+      shutdownTimeout: effectiveService.shutdownTimeout ?? undefined,
       getRemainingTimeoutMs,
     });
 
@@ -2323,6 +2438,7 @@ async function runRollbackDeployment(
       await cleanupCancelledDeployment(deploymentId);
       return;
     }
+    shouldRestoreCurrentDeploymentOnFailure = true;
 
     await appendLog(
       deploymentId,
@@ -2334,6 +2450,9 @@ async function runRollbackDeployment(
       if (syncResult.synced) {
         await appendLog(deploymentId, "Caddy config synced\n");
       }
+      if (desiredPublicPorts !== undefined) {
+        await syncServicePublicPortsFromConfig(service.id, desiredPublicPorts);
+      }
       const activePublicPorts = await reconcileServicePublicPorts(service.id, {
         listenRetries: 1,
       });
@@ -2344,6 +2463,7 @@ async function runRollbackDeployment(
         );
       }
       trafficSwitched = true;
+      shouldRestoreCurrentDeploymentOnFailure = false;
     } catch (err: any) {
       shouldRestoreCurrentDeploymentOnFailure = true;
       const syncErrorMessage =
