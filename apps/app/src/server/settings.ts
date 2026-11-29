@@ -11,6 +11,7 @@ import {
 } from "@/lib/auth";
 import { isCaddyRunning } from "@/lib/caddy";
 import { createWildcardARecord } from "@/lib/cloudflare";
+import { encryptVersionedSecret } from "@/lib/crypto";
 import { isDemoMode } from "@/lib/demo-mode";
 import { normalizeDomainName } from "@/lib/domain-validation";
 import {
@@ -267,7 +268,7 @@ export const settings = {
 
       const hasDomain = Boolean(domain && sslEnabled === "true");
       const hasInstallation =
-        installations.length > 0 || creds?.installationId !== null;
+        installations.length > 0 || Boolean(creds?.installationId);
 
       return {
         hasDomain,
@@ -354,7 +355,7 @@ export const settings = {
 
       await setSetting("wildcard_domain", wildcardDomain);
       await setSetting("dns_provider", dnsProvider);
-      await setSetting("dns_api_token", dnsApiToken);
+      await setSetting("dns_api_token", encryptVersionedSecret(dnsApiToken));
 
       const backfilledCount = await backfillWildcardDomains();
 

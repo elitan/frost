@@ -219,6 +219,41 @@ describe("tcp-gateway", () => {
     const res = await sendAndReceive(listenPort, "PING");
     expect(res.toString()).toBe("ok:PING");
   });
+
+  test("forwards client half-close FIN received while upstream is connecting", async () => {
+    const upstream = await listenEphemeral((socket) => {
+      const chunks: Buffer[] = [];
+      socket.on("data", (chunk) => chunks.push(chunk));
+      socket.on("end", () => {
+        socket.end(Buffer.concat([Buffer.from("done:"), ...chunks]));
+      });
+    });
+    cleanupServers.push(upstream.server);
+
+    const listenPort = await getFreePort();
+    await startTcpGateway({
+      key: "svc:test:half-close",
+      listenPort,
+      listenHost: "127.0.0.1",
+      resolveUpstream: async () => {
+        await new Promise((r) => setTimeout(r, 40));
+        return upstream.port;
+      },
+    });
+
+    const response = await new Promise<Buffer>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      const client = createConnection({ host: "127.0.0.1", port: listenPort });
+      client.once("connect", () => {
+        client.end("HELLO");
+      });
+      client.on("data", (chunk) => chunks.push(chunk));
+      client.once("end", () => resolve(Buffer.concat(chunks)));
+      client.once("error", reject);
+    });
+
+    expect(response.toString()).toBe("done:HELLO");
+  });
 });
 
 describe("host-ports helpers", () => {

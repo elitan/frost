@@ -1,12 +1,19 @@
-import { exec } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import {
+  chmodSync,
+  chownSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { getSSLDir, getSSLPaths } from "./paths";
 
 export { getSSLDir, getSSLPaths } from "./paths";
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 const POSTGRES_SSL_BOOTSTRAP = `#!/bin/sh
 set -e
 mkdir -p /tmp/frost-postgres-ssl
@@ -33,12 +40,11 @@ async function setSSLCertPermissions(
 ): Promise<void> {
   const { cert, key } = getSSLPaths(serviceId);
 
-  await execAsync(`chmod 600 "${key}"`);
+  chmodSync(key, 0o600);
   try {
     const nextOwner = owner ?? { uid: 70, gid: 70 };
-    await execAsync(
-      `chown ${nextOwner.uid}:${nextOwner.gid} "${key}" "${cert}"`,
-    );
+    chownSync(key, nextOwner.uid, nextOwner.gid);
+    chownSync(cert, nextOwner.uid, nextOwner.gid);
   } catch {}
 }
 
@@ -54,9 +60,20 @@ export async function generateSelfSignedCert(
   }
 
   if (!sslCertsExist(serviceId)) {
-    await execAsync(
-      `openssl req -new -x509 -days 3650 -nodes -out "${cert}" -keyout "${key}" -subj "/CN=postgres"`,
-    );
+    await execFileAsync("openssl", [
+      "req",
+      "-new",
+      "-x509",
+      "-days",
+      "3650",
+      "-nodes",
+      "-out",
+      cert,
+      "-keyout",
+      key,
+      "-subj",
+      "/CN=postgres",
+    ]);
   }
 
   await setSSLCertPermissions(serviceId, owner);
@@ -78,7 +95,7 @@ export async function preparePostgresSSLAssets(
 
   const bootstrap = getPostgresSSLBootstrapPath(serviceId);
   writeFileSync(bootstrap, POSTGRES_SSL_BOOTSTRAP);
-  await execAsync(`chmod 700 "${bootstrap}"`);
+  chmodSync(bootstrap, 0o700);
 
   const { cert, key } = getSSLPaths(serviceId);
   return { bootstrap, cert, key };

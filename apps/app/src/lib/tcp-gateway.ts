@@ -203,22 +203,33 @@ function waitForUpstreamConnection(
   timeoutMs: number,
 ): Promise<Socket> {
   return new Promise(function waitForUpstream(resolve, reject) {
-    const socket = createConnection({ host: "127.0.0.1", port });
+    const socket = createConnection({
+      host: "127.0.0.1",
+      port,
+      allowHalfOpen: true,
+    });
 
     const timeoutId = setTimeout(function onTimeout() {
+      socket.off("connect", onConnect);
+      socket.off("error", onError);
       socket.destroy();
       reject(new Error("Gateway timed out while connecting to upstream"));
     }, timeoutMs);
 
-    socket.once("connect", function onConnect() {
+    function onConnect() {
       clearTimeout(timeoutId);
+      socket.off("error", onError);
       resolve(socket);
-    });
+    }
 
-    socket.once("error", function onError(error) {
+    function onError(error: Error) {
       clearTimeout(timeoutId);
+      socket.off("connect", onConnect);
       reject(error);
-    });
+    }
+
+    socket.once("connect", onConnect);
+    socket.once("error", onError);
   });
 }
 
@@ -264,6 +275,8 @@ function handleGatewayConnection(
   const proxyProtocol = entry.proxyProtocol;
 
   let upstreamSocket: Socket | null = null;
+  let upstreamReady = false;
+  let clientEnded = false;
   let completed = false;
   let bufferedBytes = 0;
   const bufferedChunks: Buffer[] = [];
@@ -293,13 +306,18 @@ function handleGatewayConnection(
   clientSocket.on("data", function onClientData(chunk: Buffer) {
     entry.onActivity?.();
 
-    if (!upstreamSocket || upstreamSocket.destroyed) {
+    if (!upstreamReady) {
       bufferedBytes += chunk.length;
       if (bufferedBytes > GATEWAY_BUFFER_LIMIT_BYTES) {
         closeBoth();
         return;
       }
       bufferedChunks.push(Buffer.from(chunk));
+      return;
+    }
+
+    if (!upstreamSocket || upstreamSocket.destroyed) {
+      closeBoth();
       return;
     }
 
@@ -312,7 +330,8 @@ function handleGatewayConnection(
     closeBoth();
   });
   clientSocket.on("end", function onClientEnd() {
-    if (upstreamSocket && !upstreamSocket.destroyed) {
+    clientEnded = true;
+    if (upstreamReady && upstreamSocket && !upstreamSocket.destroyed) {
       upstreamSocket.end();
     }
   });
@@ -343,7 +362,7 @@ function handleGatewayConnection(
       return;
     }
 
-    if (clientSocket.destroyed || !upstreamSocket) {
+    if (clientSocket.destroyed || !upstreamSocket || upstreamSocket.destroyed) {
       closeBoth();
       return;
     }
@@ -392,7 +411,10 @@ function handleGatewayConnection(
 
     const flushed = flushBufferedChunks(upstreamSocket, bufferedChunks);
     bufferedBytes = 0;
-    if (!writable || !flushed) {
+    upstreamReady = true;
+    if (clientEnded && !upstreamSocket.destroyed) {
+      upstreamSocket.end();
+    } else if (!writable || !flushed) {
       clientSocket.pause();
     }
   })();
@@ -435,20 +457,29 @@ function listenServer(
     server.once("error", reject);
     server.listen(listenPort, listenHost, function onListen() {
       server.off("error", reject);
+      server.on("error", function onRuntimeServerError(error) {
+        console.error(
+          `[tcp-gateway] server error on ${listenHost}:${listenPort}:`,
+          error,
+        );
+      });
       resolve();
     });
   });
 }
 
 function createGatewayServer(key: string): Server {
-  return createServer(function onConnection(clientSocket) {
-    const entry = gatewayEntries.get(key);
-    if (!entry) {
-      clientSocket.destroy();
-      return;
-    }
-    handleGatewayConnection(entry, clientSocket);
-  });
+  return createServer(
+    { allowHalfOpen: true },
+    function onConnection(clientSocket) {
+      const entry = gatewayEntries.get(key);
+      if (!entry) {
+        clientSocket.destroy();
+        return;
+      }
+      handleGatewayConnection(entry, clientSocket);
+    },
+  );
 }
 
 async function createListeningGatewayServer(

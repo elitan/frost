@@ -1,5 +1,5 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
-import { getSetting } from "./auth";
+import { createHmac } from "node:crypto";
+import { getSetting, safeEqual } from "./auth";
 import { db } from "./db";
 import { ACTIVE_DEPLOYMENT_STATUSES } from "./deployment-statuses";
 import { getDomainsForService } from "./domains";
@@ -25,8 +25,7 @@ export function verifyWebhookSignature(
   secret: string,
 ): boolean {
   const expected = `sha256=${createHmac("sha256", secret).update(payload).digest("hex")}`;
-  if (signature.length !== expected.length) return false;
-  return timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+  return safeEqual(signature, expected);
 }
 
 export function serviceMatchesPush(

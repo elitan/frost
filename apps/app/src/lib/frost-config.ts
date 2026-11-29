@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import type { Selectable } from "kysely";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import type { Services } from "./db-types";
+import { assertPathInside } from "./path-safety";
 import {
   SCALE_TO_ZERO_MAX_MINUTES,
   SCALE_TO_ZERO_MIN_MINUTES,
@@ -81,9 +82,20 @@ export function loadFrostConfig(
   repoPath: string,
   frostFilePath: string,
 ): FrostConfigResult {
+  const root = resolve(repoPath);
   const basePath = frostFilePath.replace(/\.(yaml|yml)$/, "");
-  const yamlPath = join(repoPath, `${basePath}.yaml`);
-  const ymlPath = join(repoPath, `${basePath}.yml`);
+  const yamlPath = resolve(root, `${basePath}.yaml`);
+  const ymlPath = resolve(root, `${basePath}.yml`);
+
+  try {
+    assertPathInside(root, yamlPath, "Frost config path", frostFilePath);
+    assertPathInside(root, ymlPath, "Frost config path", frostFilePath);
+  } catch (err) {
+    return {
+      found: true,
+      error: err instanceof Error ? err.message : "Invalid frost config path",
+    };
+  }
 
   const yamlExists = existsSync(yamlPath);
   const ymlExists = existsSync(ymlPath);

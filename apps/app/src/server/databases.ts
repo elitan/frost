@@ -183,6 +183,7 @@ export const databases = {
   }),
 
   patch: os.databases.patch.handler(async ({ input }) => {
+    assertDemoWriteAllowed("database changes");
     try {
       return await patchDatabase(input);
     } catch (error) {
@@ -382,6 +383,7 @@ export const databases = {
   ),
 
   deployTarget: os.databases.deployTarget.handler(async ({ input }) => {
+    assertDemoWriteAllowed("database changes");
     try {
       await getTargetByDatabase(input.databaseId, input.targetId);
       return await deployDatabaseTarget(input.targetId);
@@ -461,6 +463,7 @@ export const databases = {
   }),
 
   startTarget: os.databases.startTarget.handler(async ({ input }) => {
+    assertDemoWriteAllowed("database changes");
     try {
       return await startDatabaseTarget(input);
     } catch (error) {
@@ -544,6 +547,7 @@ export const databases = {
   }),
 
   deployBranch: os.databases.deployBranch.handler(async ({ input }) => {
+    assertDemoWriteAllowed("database changes");
     try {
       await assertPostgresBranch(input.databaseId, input.targetId);
       return await deployDatabaseTarget(input.targetId);
@@ -553,6 +557,7 @@ export const databases = {
   }),
 
   startBranch: os.databases.startBranch.handler(async ({ input }) => {
+    assertDemoWriteAllowed("database changes");
     try {
       await assertPostgresBranch(input.databaseId, input.targetId);
       return await startDatabaseTarget(input);

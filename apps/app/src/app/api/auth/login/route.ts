@@ -13,6 +13,7 @@ import {
   reserveLoginAttempt,
 } from "@/lib/login-rate-limit";
 import { getClientIp } from "@/lib/request-utils";
+import { getSessionCookieOptions } from "@/lib/session-cookie";
 
 export async function POST(request: Request) {
   const demoMode = isDemoMode();
@@ -64,18 +65,12 @@ export async function POST(request: Request) {
 
   const token = createSessionToken();
   const response = NextResponse.json({ success: true });
-  const forwardedProto = request.headers.get("x-forwarded-proto");
-  const isHttpsRequest =
-    forwardedProto === "https" || request.url.startsWith("https://");
-  const sameSite = demoMode ? "none" : "lax";
 
-  response.cookies.set("frost_session", token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV !== "development" && isHttpsRequest,
-    sameSite,
-    maxAge: 7 * 24 * 60 * 60,
-    path: "/",
-  });
+  response.cookies.set(
+    "frost_session",
+    token,
+    getSessionCookieOptions(request, demoMode, 7 * 24 * 60 * 60),
+  );
 
   return response;
 }

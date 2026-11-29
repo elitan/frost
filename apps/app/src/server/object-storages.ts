@@ -89,6 +89,7 @@ export const objectStorages = {
   deleteBucket: os.objectStorages.deleteBucket.handler(
     function deleteBucketHandler({ input }) {
       return handleObjectStorageAction(async function deleteBucketAction() {
+        assertDemoWriteAllowed("object storage changes");
         await deleteObjectStorageBucket(input);
         return { success: true };
       });
@@ -115,6 +116,7 @@ export const objectStorages = {
   revokeAccessKey: os.objectStorages.revokeAccessKey.handler(
     function revokeAccessKeyHandler({ input }) {
       return handleObjectStorageAction(async function revokeAccessKeyAction() {
+        assertDemoWriteAllowed("object storage changes");
         await revokeObjectStorageAccessKey(input);
         return { success: true };
       });

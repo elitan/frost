@@ -1,7 +1,6 @@
 import { exec, spawn } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
 import { createConnection } from "node:net";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import {
@@ -9,6 +8,7 @@ import {
   getReservedHostPorts,
   parsePublishedHostPorts,
 } from "./host-ports";
+import { assertPathInside } from "./path-safety";
 import { runCommand } from "./process-runner";
 import { buildDockerRunArgs, shellEscape } from "./shell-escape";
 
@@ -131,36 +131,6 @@ export async function buildImage(
   };
 }
 
-function isPathInside(root: string, target: string): boolean {
-  const rel = relative(root, target);
-  return (
-    rel === "" ||
-    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-  );
-}
-
-function assertInsideRepo(
-  repoPath: string,
-  target: string,
-  label: string,
-  rawValue: string,
-): void {
-  if (!isPathInside(repoPath, target)) {
-    throw new Error(
-      `${label} "${rawValue}" resolves outside the repository; it must be a path inside the repo`,
-    );
-  }
-  if (existsSync(target)) {
-    const realRepo = realpathSync(repoPath);
-    const realTarget = realpathSync(target);
-    if (!isPathInside(realRepo, realTarget)) {
-      throw new Error(
-        `${label} "${rawValue}" resolves outside the repository (via symlink)`,
-      );
-    }
-  }
-}
-
 export function resolveBuildPaths(
   repoPath: string,
   dockerfilePath: string,
@@ -169,10 +139,10 @@ export function resolveBuildPaths(
   const root = resolve(repoPath);
   const contextPath = buildContext ? resolve(root, buildContext) : root;
   if (buildContext) {
-    assertInsideRepo(root, contextPath, "Build context", buildContext);
+    assertPathInside(root, contextPath, "Build context", buildContext);
   }
   const dockerfileAbs = resolve(root, dockerfilePath);
-  assertInsideRepo(root, dockerfileAbs, "Dockerfile path", dockerfilePath);
+  assertPathInside(root, dockerfileAbs, "Dockerfile path", dockerfilePath);
   return {
     contextPath,
     dockerfile: relative(contextPath, dockerfileAbs),
@@ -1045,19 +1015,23 @@ export async function getRunningImageNames(): Promise<Set<string>> {
   }
 }
 
+export function parseDanglingImagePruneOutput(stdout: string): {
+  count: number;
+  bytes: number;
+} {
+  const deletedMatches = stdout.match(/^deleted:/gim);
+  const count = deletedMatches ? deletedMatches.length : 0;
+  const bytes = parseBuildCachePruneBytes(stdout);
+  return { count, bytes };
+}
+
 export async function pruneDanglingImages(): Promise<{
   count: number;
   bytes: number;
 }> {
   try {
-    const { stdout } = await execAsync(
-      `docker image prune -f --format '{{.SpaceReclaimed}}'`,
-    );
-    const match = stdout.match(/(\d+)/);
-    const bytes = match ? parseInt(match[1], 10) : 0;
-    const countMatch = stdout.match(/deleted (\d+)/i);
-    const count = countMatch ? parseInt(countMatch[1], 10) : 0;
-    return { count, bytes };
+    const { stdout } = await execAsync("docker image prune -f");
+    return parseDanglingImagePruneOutput(stdout);
   } catch {
     return { count: 0, bytes: 0 };
   }

@@ -26,6 +26,7 @@ import {
   assertDemoDeployRateLimit,
   assertDemoProjectCreateAllowed,
   assertDemoServiceCreateAllowed,
+  assertDemoWriteAllowed,
 } from "./demo-guards";
 import { os } from "./orpc";
 
@@ -214,6 +215,9 @@ export const projects = {
       }
 
       managedTemplateDatabases = getManagedTemplateDatabases(template);
+      if (managedTemplateDatabases.length > 0) {
+        assertDemoWriteAllowed("database changes");
+      }
     }
 
     const id = newProjectId();
