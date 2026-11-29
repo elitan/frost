@@ -235,8 +235,10 @@ export async function getReservedHostPorts(options?: {
   try {
     const replicas = await db
       .selectFrom("replicas")
-      .select(["id", "hostPort", "portMappings"])
-      .where("status", "in", ["pending", "running"])
+      .innerJoin("deployments", "deployments.id", "replicas.deploymentId")
+      .select(["replicas.id", "replicas.hostPort", "replicas.portMappings"])
+      .where("replicas.status", "in", ["pending", "running"])
+      .where("deployments.status", "in", [...ACTIVE_DEPLOYMENT_STATUSES])
       .execute();
     for (const r of replicas) {
       if (r.hostPort && !reserved.has(r.hostPort)) {

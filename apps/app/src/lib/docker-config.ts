@@ -13,11 +13,12 @@ const DEFAULT_ADDRESS_POOLS = [
 
 function readDaemonConfig(): Record<string, unknown> {
   if (!existsSync(DAEMON_JSON)) return {};
-  try {
-    return JSON.parse(readFileSync(DAEMON_JSON, "utf-8"));
-  } catch {
-    return {};
+  const raw = readFileSync(DAEMON_JSON, "utf-8");
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${DAEMON_JSON} must contain a JSON object`);
   }
+  return parsed as Record<string, unknown>;
 }
 
 export async function ensureDockerNetworkConfig(): Promise<boolean> {

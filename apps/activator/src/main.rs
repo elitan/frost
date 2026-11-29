@@ -355,43 +355,46 @@ fn request_wake(config: &Config) -> io::Result<Vec<String>> {
     parse_wake_response(&response)
 }
 
-fn start_wake(shared: &Arc<Shared>, config: &Config) {
+fn start_wake(shared: &Arc<Shared>, config: &Config) -> io::Result<()> {
     let shared = Arc::clone(shared);
     let config = config.clone();
-    thread::spawn(move || {
-        log("waking");
-        let started = Instant::now();
-        let result = request_wake(&config);
-        let mut phase = shared.phase();
-        match result {
-            Ok(hosts) => {
-                log(&format!(
-                    "awake in {}ms: {}",
-                    started.elapsed().as_millis(),
-                    hosts.join(", ")
-                ));
-                if let Phase::Paused { since, .. } = &*phase {
-                    // Frost started a sleep after answering us. Keep holding;
-                    // a resume uses these hosts, a sleep wakes again.
-                    *phase = Phase::Paused {
-                        since: *since,
-                        hosts: Some(hosts),
-                    };
-                } else {
-                    *shared.awake_at.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(Instant::now());
-                    *phase = Phase::Awake(hosts);
+    thread::Builder::new()
+        .stack_size(THREAD_STACK_BYTES)
+        .spawn(move || {
+            log("waking");
+            let started = Instant::now();
+            let result = request_wake(&config);
+            let mut phase = shared.phase();
+            match result {
+                Ok(hosts) => {
+                    log(&format!(
+                        "awake in {}ms: {}",
+                        started.elapsed().as_millis(),
+                        hosts.join(", ")
+                    ));
+                    if let Phase::Paused { since, .. } = &*phase {
+                        // Frost started a sleep after answering us. Keep holding;
+                        // a resume uses these hosts, a sleep wakes again.
+                        *phase = Phase::Paused {
+                            since: *since,
+                            hosts: Some(hosts),
+                        };
+                    } else {
+                        *shared.awake_at.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(Instant::now());
+                        *phase = Phase::Awake(hosts);
+                    }
+                }
+                Err(error) => {
+                    log(&format!("wake failed: {error}"));
+                    if !matches!(&*phase, Phase::Paused { .. }) {
+                        *phase = Phase::Failed(Instant::now());
+                    }
                 }
             }
-            Err(error) => {
-                log(&format!("wake failed: {error}"));
-                if !matches!(&*phase, Phase::Paused { .. }) {
-                    *phase = Phase::Failed(Instant::now());
-                }
-            }
-        }
-        shared.changed.notify_all();
-    });
+            shared.changed.notify_all();
+        })
+        .map(|_| ())
 }
 
 /// Waits until the workload is available (triggering a wake if needed) and
@@ -406,7 +409,12 @@ fn wait_for_awake(shared: &Arc<Shared>, config: &Config) -> Option<Vec<String>> 
             Phase::Awake(hosts) => return Some(hosts.clone()),
             Phase::Asleep => {
                 *phase = Phase::Waking;
-                start_wake(shared, config);
+                if let Err(error) = start_wake(shared, config) {
+                    log(&format!("failed to spawn wake thread: {error}"));
+                    *phase = Phase::Failed(Instant::now());
+                    shared.changed.notify_all();
+                    return None;
+                }
                 continue;
             }
             Phase::Failed(at) => {
@@ -417,7 +425,12 @@ fn wait_for_awake(shared: &Arc<Shared>, config: &Config) -> Option<Vec<String>> 
                     return None;
                 }
                 *phase = Phase::Waking;
-                start_wake(shared, config);
+                if let Err(error) = start_wake(shared, config) {
+                    log(&format!("failed to spawn wake thread: {error}"));
+                    *phase = Phase::Failed(Instant::now());
+                    shared.changed.notify_all();
+                    return None;
+                }
                 continue;
             }
             Phase::Paused { since, .. } => {
@@ -600,23 +613,29 @@ fn pipe_gated(mut from: TcpStream, mut to: TcpStream, shared: &Shared) {
     let _ = from.shutdown(Shutdown::Read);
 }
 
-/// Records a forwarded connection so `commit` can close it. Returns None
-/// while paused or committed; the caller then waits for the next wake.
-fn register(shared: &Shared, client: &TcpStream, upstream: &TcpStream) -> Option<u64> {
+enum RegisterOutcome {
+    Registered(u64),
+    Retry,
+    CloneFailed,
+}
+
+/// Records a forwarded connection so `commit` can close it. Returns `Retry`
+/// while paused or committed; returns `CloneFailed` if socket cloning fails.
+fn register(shared: &Shared, client: &TcpStream, upstream: &TcpStream) -> RegisterOutcome {
     let (Ok(client), Ok(upstream)) = (client.try_clone(), upstream.try_clone()) else {
-        return None;
+        return RegisterOutcome::CloneFailed;
     };
     let mut gate = shared.gate();
     // No new forwarding while paused: the connection's first bytes may still
     // be unread, where the gate can't see them. Nothing was forwarded yet, so
     // it simply waits for resume or the next wake.
     if gate.committed || gate.paused_since.is_some() {
-        return None;
+        return RegisterOutcome::Retry;
     }
     gate.next_id += 1;
     let id = gate.next_id;
     gate.conns.insert(id, (client, upstream));
-    Some(id)
+    RegisterOutcome::Registered(id)
 }
 
 fn unregister(shared: &Shared, id: u64) {
@@ -649,22 +668,41 @@ fn handle(client: TcpStream, port: u16, shared: Arc<Shared>, config: Config) {
         };
         // Nothing has been forwarded yet, so a connection that lost the race
         // with a committed sleep just waits for the next wake.
-        if let Some(id) = register(&shared, &client, &upstream) {
-            break (upstream, id);
+        match register(&shared, &client, &upstream) {
+            RegisterOutcome::Registered(id) => break (upstream, id),
+            RegisterOutcome::Retry => {
+                let _ = upstream.shutdown(Shutdown::Both);
+            }
+            RegisterOutcome::CloneFailed => {
+                let _ = upstream.shutdown(Shutdown::Both);
+                let _ = client.shutdown(Shutdown::Both);
+                return;
+            }
         }
-        let _ = upstream.shutdown(Shutdown::Both);
     };
     let _ = client.set_nodelay(true);
     let _ = upstream.set_nodelay(true);
-    if let (Ok(client_reader), Ok(upstream_reader)) = (client.try_clone(), upstream.try_clone()) {
+    if let (Ok(client_reader), Ok(upstream_reader), Ok(upstream_shutdown)) =
+        (client.try_clone(), upstream.try_clone(), upstream.try_clone())
+    {
         let gate_shared = Arc::clone(&shared);
-        let forward = thread::Builder::new()
+        match thread::Builder::new()
             .stack_size(THREAD_STACK_BYTES)
-            .spawn(move || pipe_gated(client_reader, upstream, &gate_shared));
-        pipe(upstream_reader, client, &shared);
-        if let Ok(handle) = forward {
-            let _ = handle.join();
+            .spawn(move || pipe_gated(client_reader, upstream, &gate_shared))
+        {
+            Ok(handle) => {
+                pipe(upstream_reader, client, &shared);
+                let _ = handle.join();
+            }
+            Err(error) => {
+                log(&format!("failed to spawn forward thread: {error}"));
+                let _ = upstream_shutdown.shutdown(Shutdown::Both);
+                let _ = client.shutdown(Shutdown::Both);
+            }
         }
+    } else {
+        let _ = upstream.shutdown(Shutdown::Both);
+        let _ = client.shutdown(Shutdown::Both);
     }
     unregister(&shared, id);
 }
@@ -1110,16 +1148,27 @@ mod tests {
 
         let shared = paused_shared(Duration::from_secs(60));
         // Registration waits out a pause...
-        assert!(register(&shared, &client, &upstream).is_none());
+        assert!(matches!(
+            register(&shared, &client, &upstream),
+            RegisterOutcome::Retry
+        ));
         apply_control(&shared, "resume");
-        let id = register(&shared, &client, &upstream).unwrap();
+        let RegisterOutcome::Registered(id) = register(&shared, &client, &upstream) else {
+            panic!("expected registration after resume");
+        };
         apply_control(&shared, "pause");
         assert!(apply_control(&shared, "commit").starts_with("ok closed=1"));
         let mut buf = [0u8; 1];
         assert_eq!(far_end.read(&mut buf).unwrap(), 0, "client must see EOF");
-        assert!(register(&shared, &client, &upstream).is_none());
+        assert!(matches!(
+            register(&shared, &client, &upstream),
+            RegisterOutcome::Retry
+        ));
         unregister(&shared, id);
         apply_control(&shared, "sleep");
-        assert!(register(&shared, &client, &upstream).is_some());
+        assert!(matches!(
+            register(&shared, &client, &upstream),
+            RegisterOutcome::Registered(_)
+        ));
     }
 }

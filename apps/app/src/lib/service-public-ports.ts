@@ -246,6 +246,25 @@ export async function getServiceExtraContainerPorts(
   return [...extra].sort((a, b) => a - b);
 }
 
+async function disableScaleToZeroForPublicPorts(
+  serviceId: string,
+): Promise<void> {
+  await db
+    .updateTable("services")
+    .set({ scaleToZeroMinutes: null })
+    .where("id", "=", serviceId)
+    .where("scaleToZeroMinutes", "is not", null)
+    .execute();
+
+  await db
+    .updateTable("deployments")
+    .set({ scaleToZeroMinutes: null })
+    .where("serviceId", "=", serviceId)
+    .where("status", "=", "running")
+    .where("scaleToZeroMinutes", "is not", null)
+    .execute();
+}
+
 export async function addServicePublicPort(
   serviceId: string,
   input: PublicPortInput,
@@ -272,13 +291,7 @@ export async function addServicePublicPort(
     throw new ServicePublicPortConflictError(conflict.port, conflict.message);
   }
 
-  if (service.scaleToZeroMinutes !== null) {
-    await db
-      .updateTable("services")
-      .set({ scaleToZeroMinutes: null })
-      .where("id", "=", serviceId)
-      .execute();
-  }
+  await disableScaleToZeroForPublicPorts(serviceId);
 
   const id = newServicePublicPortId();
   const createdAt = Date.now();
@@ -483,10 +496,10 @@ export async function restoreAllServicePublicPortGateways(): Promise<number> {
 }
 
 /**
- * Syncs `service_public_ports` from a `frost.yaml` `public_ports` list.
- * Validates all new host ports for conflicts before applying any mutation.
+ * Validates `frost.yaml` `public_ports` (port ranges, duplicates, and host
+ * port conflicts for newly added mappings) without mutating DB or gateways.
  */
-export async function syncServicePublicPortsFromConfig(
+export async function validateServicePublicPortsFromConfig(
   serviceId: string,
   desired: PublicPortInput[],
 ): Promise<void> {
@@ -505,7 +518,6 @@ export async function syncServicePublicPortsFromConfig(
   const existing = await listServicePublicPorts(serviceId);
   const existingByHostPort = new Map(existing.map((r) => [r.hostPort, r]));
 
-  // Pre-flight conflict check for every newly added host port before mutating
   for (const item of desired) {
     if (!existingByHostPort.has(item.hostPort)) {
       const conflict = await checkHostPortConflict(item.hostPort);
@@ -516,6 +528,25 @@ export async function syncServicePublicPortsFromConfig(
         );
       }
     }
+  }
+}
+
+/**
+ * Syncs `service_public_ports` from a `frost.yaml` `public_ports` list.
+ * Validates all new host ports for conflicts before applying any mutation.
+ */
+export async function syncServicePublicPortsFromConfig(
+  serviceId: string,
+  desired: PublicPortInput[],
+): Promise<void> {
+  await validateServicePublicPortsFromConfig(serviceId, desired);
+
+  const seenHostPorts = new Set(desired.map((item) => item.hostPort));
+  const existing = await listServicePublicPorts(serviceId);
+  const existingByHostPort = new Map(existing.map((r) => [r.hostPort, r]));
+
+  if (desired.length > 0) {
+    await disableScaleToZeroForPublicPorts(serviceId);
   }
 
   // Remove mappings no longer in frost.yaml

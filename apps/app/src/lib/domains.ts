@@ -667,6 +667,7 @@ async function doSyncCaddyConfig(): Promise<SyncResult> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(desired.config),
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!res.ok) {

@@ -475,6 +475,66 @@ describe("deployment reconciliation", function describeRuntimeStatus() {
     }
   });
 
+  test("marks replicas stopped when reconciling a dead running deployment", async function testReconcileMarksReplicasStopped() {
+    const fixture = await createFixture();
+    const suffix = nanoid(8);
+    const deploymentId = `dep-repstop-${suffix}`;
+    const containerId = `repstop${suffix}`.padEnd(64, "e");
+    const replicaId = `rep-repstop-${suffix}`;
+
+    try {
+      const now = Date.now();
+      await db
+        .insertInto("deployments")
+        .values({
+          id: deploymentId,
+          serviceId: fixture.serviceId,
+          environmentId: fixture.environmentId,
+          commitSha: "HEAD",
+          status: "running",
+          containerId,
+          hostPort: 19876,
+          createdAt: now,
+          finishedAt: now,
+        })
+        .execute();
+      await db
+        .insertInto("replicas")
+        .values({
+          id: replicaId,
+          deploymentId,
+          replicaIndex: 0,
+          containerId,
+          hostPort: 19876,
+          status: "running",
+        })
+        .execute();
+      await db
+        .updateTable("services")
+        .set({ currentDeploymentId: deploymentId })
+        .where("id", "=", fixture.serviceId)
+        .execute();
+
+      setDeploymentRuntimeDockerForTests({
+        listManagedContainerStates: async function listStates() {
+          return new Map([[containerId, "exited"]]);
+        },
+      });
+
+      await reconcileRunningDeployments();
+
+      const replica = await db
+        .selectFrom("replicas")
+        .select("status")
+        .where("id", "=", replicaId)
+        .executeTakeFirst();
+      expect(replica?.status).toBe("stopped");
+    } finally {
+      resetDeploymentRuntimeDockerForTests();
+      await cleanupFixture(fixture);
+    }
+  });
+
   test("skips running reconciliation when docker is unavailable", async function testDockerUnavailable() {
     const fixture = await createFixture();
 

@@ -229,11 +229,13 @@ export async function stopServiceActivator(serviceId: string): Promise<void> {
  * service still sleeps and still wakes through its domains.
  */
 export async function startServiceActivator(serviceId: string): Promise<void> {
+  if (!(await isServiceSleeping(serviceId))) return;
   const target = await getActivatorTarget(serviceId);
   const firstContainer = target?.containerIds[0];
   const hostGateway = getActivatorHostGateway();
   if (!target || !firstContainer || !hostGateway) return;
   const network = await getContainerNetwork(firstContainer);
+  if (!(await isServiceSleeping(serviceId))) return;
   await stopServiceActivator(serviceId);
   const args = [
     "run",
@@ -288,6 +290,21 @@ async function getActivatorState(serviceId: string): Promise<string | null> {
 }
 
 const PRESENT_STATES = new Set(["created", "running", "restarting"]);
+const STALE_ACTIVATOR_MAX_AGE_MS = 90_000;
+
+async function getActivatorStartedAtMs(
+  serviceId: string,
+): Promise<number | null> {
+  try {
+    const { stdout } = await execAsync(
+      `docker inspect --format '{{.State.StartedAt}}' ${shellEscape(activatorContainerName(serviceId))}`,
+    );
+    const parsed = Date.parse(stdout.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 async function isServiceSleeping(serviceId: string): Promise<boolean> {
   const row = await db
@@ -328,9 +345,17 @@ export async function reconcileServiceActivators(
       if (await isServiceSleeping(serviceId)) {
         if (!present) await startServiceActivator(serviceId);
       } else if (state !== null && !present) {
-        // An awake service's running stand-in exits on its own; only
-        // exited leftovers are removed.
         await stopServiceActivator(serviceId);
+      } else if (present) {
+        // A stand-in woken by HTTP or superseded by a redeploy never starts
+        // its self-exit timer; reap it once past the drain hard cap.
+        const startedAtMs = await getActivatorStartedAtMs(serviceId);
+        if (
+          startedAtMs !== null &&
+          Date.now() - startedAtMs > STALE_ACTIVATOR_MAX_AGE_MS
+        ) {
+          await stopServiceActivator(serviceId);
+        }
       }
     }).catch((error) => {
       console.error("[activator] Reconcile failed", { serviceId, error });
@@ -339,7 +364,10 @@ export async function reconcileServiceActivators(
 }
 
 export interface ActivatorControlOptions {
-  ensureServiceAwake: (serviceId: string) => Promise<number[]>;
+  ensureServiceAwake: (
+    serviceId: string,
+    options?: { fromActivator?: boolean },
+  ) => Promise<number[]>;
   /** Database proxies: wakes the target, returns hosts to forward to. */
   wakeDatabaseTarget?: (targetId: string) => Promise<string[]>;
 }
@@ -349,7 +377,7 @@ async function activate(
   serviceId: string,
   options: ActivatorControlOptions,
 ): Promise<string[]> {
-  await options.ensureServiceAwake(serviceId);
+  await options.ensureServiceAwake(serviceId, { fromActivator: true });
   const target = await getActivatorTarget(serviceId);
   const firstContainer = target?.containerIds[0];
   if (!target || !firstContainer) {

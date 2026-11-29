@@ -68,12 +68,19 @@ export async function buildImage(
 ): Promise<BuildResult> {
   const options: BuildImageOptions =
     typeof optionsOrRepoPath === "string"
-      ? {
-          repoPath: optionsOrRepoPath,
-          imageName: imageNameArg!,
-          dockerfilePath: dockerfilePathArg,
-          buildArgs: buildArgsArg,
-        }
+      ? (() => {
+          if (!imageNameArg) {
+            throw new Error(
+              "imageName is required when calling buildImage with repoPath",
+            );
+          }
+          return {
+            repoPath: optionsOrRepoPath,
+            imageName: imageNameArg,
+            dockerfilePath: dockerfilePathArg,
+            buildArgs: buildArgsArg,
+          };
+        })()
       : optionsOrRepoPath;
 
   const {
@@ -98,10 +105,6 @@ export async function buildImage(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { success: false, imageName, log: "", error: message };
-  }
-
-  if (await imageExists(imageName)) {
-    await removeImage(imageName);
   }
 
   const args = buildDockerBuildArgs({
@@ -169,6 +172,7 @@ export async function pullImage(
   let combinedLog = "";
   let lastError = "Pull failed";
   let lastFailureClass = "unknown";
+  let attemptsRun = 0;
   const startedAt = Date.now();
 
   for (let attempt = 1; attempt <= retryCount; attempt++) {
@@ -182,6 +186,8 @@ export async function pullImage(
       combinedLog += `[pull-attempt ${attempt}/${retryCount}] failed class=${lastFailureClass} error=${lastError}\n`;
       break;
     }
+
+    attemptsRun = attempt;
 
     const pullCmd = hostPlatform
       ? `docker pull --platform ${hostPlatform} ${imageName}`
@@ -238,7 +244,12 @@ export async function pullImage(
     }
 
     if (attempt < retryCount) {
-      const delayMs = Math.min(backoffMs * 2 ** (attempt - 1), maxBackoffMs);
+      const rawDelayMs = Math.min(backoffMs * 2 ** (attempt - 1), maxBackoffMs);
+      const timeLeftMs = getRemainingTimeout(options.timeoutMs, startedAt);
+      const delayMs =
+        timeLeftMs !== undefined
+          ? Math.min(rawDelayMs, Math.max(0, timeLeftMs))
+          : rawDelayMs;
       combinedLog += `[pull-attempt ${attempt}/${retryCount}] retrying in ${delayMs}ms\n`;
       if (delayMs > 0) {
         await sleep(delayMs);
@@ -252,7 +263,7 @@ export async function pullImage(
     log: combinedLog,
     error: lastError,
     failureClass: lastFailureClass,
-    attempts: retryCount,
+    attempts: attemptsRun,
   };
 }
 
@@ -982,7 +993,8 @@ export async function getImageSize(image: string): Promise<number> {
     const { stdout } = await execAsync(
       `docker inspect --format '{{.Size}}' ${shellEscape(image)}`,
     );
-    return parseInt(stdout.trim(), 10);
+    const size = Number.parseInt(stdout.trim(), 10);
+    return Number.isFinite(size) ? size : 0;
   } catch {
     return 0;
   }

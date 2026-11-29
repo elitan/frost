@@ -109,9 +109,10 @@ function checkAndRun(): void {
     .then((result) => {
       if (result === "synced") {
         console.log("[caddy-reconcile] config drift detected, re-synced");
-      } else if (result === "unreachable" && !retryTimeout) {
+      } else if (result === "unreachable" && intervalId && !retryTimeout) {
         retryTimeout = setTimeout(() => {
           retryTimeout = null;
+          if (!intervalId) return;
           checkAndRun();
         }, UNREACHABLE_RETRY_MS);
       }

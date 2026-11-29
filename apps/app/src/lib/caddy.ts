@@ -52,7 +52,9 @@ export async function isCaddyRunning(): Promise<boolean> {
 }
 
 export async function getCurrentConfig(): Promise<unknown> {
-  const res = await fetch(`${CADDY_ADMIN}/config/`);
+  const res = await fetch(`${CADDY_ADMIN}/config/`, {
+    signal: AbortSignal.timeout(15_000),
+  });
   if (!res.ok) throw new Error("Failed to get Caddy config");
   return res.json();
 }
