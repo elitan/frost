@@ -927,11 +927,33 @@ ensure_pinned_bun
 # Before any Caddy (re)start below, so it resumes the autosaved config
 migrate_caddy_unit
 
-# Install Caddy with DNS modules if missing (pinned; update when upgrading Caddy)
+# Install/upgrade Caddy with pinned Cloudflare DNS module (update when upgrading Caddy)
 CADDY_VERSION="v2.10.2"
+CADDY_CLOUDFLARE_MIN_VERSION="v0.2.4"
 
-if ! caddy list-modules 2>/dev/null | grep -q "dns.providers.cloudflare"; then
-  log "Downloading Caddy ${CADDY_VERSION} with DNS modules..."
+caddy_cloudflare_version_ok() {
+  local caddy_bin="${1:-caddy}"
+  local installed
+  installed=$("$caddy_bin" list-modules --versions 2>/dev/null | awk '$1 == "dns.providers.cloudflare" { print $2; exit }')
+  [ -n "$installed" ] || return 1
+  awk -v a="${installed#v}" -v b="${CADDY_CLOUDFLARE_MIN_VERSION#v}" 'BEGIN {
+    is_pre = (a ~ /-/);
+    sub(/-.*/, "", a); sub(/-.*/, "", b);
+    na = split(a, av, "."); nb = split(b, bv, ".");
+    if (na < 2 || nb < 2) exit 1;
+    for (i = 1; i <= 3; i++) {
+      if (i <= na && av[i] !~ /^[0-9]+$/) exit 1;
+      ai = (i <= na) ? av[i] + 0 : 0;
+      bi = (i <= nb) ? bv[i] + 0 : 0;
+      if (ai > bi) exit 0;
+      if (ai < bi) exit 1;
+    }
+    exit is_pre ? 1 : 0;
+  }'
+}
+
+if ! caddy_cloudflare_version_ok /usr/bin/caddy; then
+  log "Downloading Caddy ${CADDY_VERSION} with Cloudflare DNS ${CADDY_CLOUDFLARE_MIN_VERSION}..."
 
   ARCH=$(uname -m)
   case $ARCH in
@@ -944,12 +966,17 @@ if ! caddy list-modules 2>/dev/null | grep -q "dns.providers.cloudflare"; then
   esac
 
   CADDY_TMP=$(mktemp /tmp/caddy.XXXXXX)
-  if ! curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=${CADDY_ARCH}&p=github.com/caddy-dns/cloudflare&version=${CADDY_VERSION}" -o "$CADDY_TMP"; then
+  if ! curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=${CADDY_ARCH}&p=github.com/caddy-dns/cloudflare@${CADDY_CLOUDFLARE_MIN_VERSION}&version=${CADDY_VERSION}" -o "$CADDY_TMP"; then
     rm -f "$CADDY_TMP"
     FAIL_REASON="Failed to download Caddy ${CADDY_VERSION}"
     exit 1
   fi
   chmod +x "$CADDY_TMP"
+  if ! caddy_cloudflare_version_ok "$CADDY_TMP"; then
+    rm -f "$CADDY_TMP"
+    FAIL_REASON="Downloaded Caddy binary does not include dns.providers.cloudflare >= ${CADDY_CLOUDFLARE_MIN_VERSION}"
+    exit 1
+  fi
 
   systemctl stop caddy 2>/dev/null || true
   mv -f "$CADDY_TMP" /usr/bin/caddy

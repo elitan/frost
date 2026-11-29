@@ -134,6 +134,9 @@ export const settingsContract = {
     get: oc.route({ method: "GET", path: "/settings/wildcard" }).output(
       z.object({
         wildcardDomain: z.string().nullable(),
+        activeWildcardDomain: z.string().nullable(),
+        requestedWildcardDomain: z.string().nullable(),
+        lastError: z.string().nullable(),
         dnsProvider: z.string().nullable(),
         configured: z.boolean(),
         hasToken: z.boolean(),
@@ -146,15 +149,18 @@ export const settingsContract = {
         z.object({
           wildcardDomain: wildcardDomainNameSchema,
           dnsProvider: z.string(),
-          dnsApiToken: z.string(),
+          dnsApiToken: z.string().min(1),
         }),
       )
       .output(
         z.object({
           success: z.boolean(),
+          activeWildcardDomain: z.string().nullable(),
+          requestedWildcardDomain: z.string(),
           dnsWarning: z.string().optional(),
           caddyWarning: z.string().optional(),
           backfilledCount: z.number(),
+          migratedCount: z.number(),
         }),
       ),
 

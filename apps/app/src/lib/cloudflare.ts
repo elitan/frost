@@ -1,4 +1,5 @@
 import psl from "psl";
+import { redactSecrets } from "./redact";
 
 const CF_API = "https://api.cloudflare.com/client/v4";
 
@@ -46,7 +47,7 @@ async function cfFetch<T>(
 
   if (!data.success) {
     const msg = data.errors?.[0]?.message || "Cloudflare API error";
-    throw new Error(msg);
+    throw new Error(redactSecrets(msg, [token]));
   }
 
   return data.result;

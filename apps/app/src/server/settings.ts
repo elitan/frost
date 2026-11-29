@@ -11,14 +11,15 @@ import {
 } from "@/lib/auth";
 import { isCaddyRunning } from "@/lib/caddy";
 import { createWildcardARecord } from "@/lib/cloudflare";
-import { encryptVersionedSecret } from "@/lib/crypto";
 import { isDemoMode } from "@/lib/demo-mode";
 import { normalizeDomainName } from "@/lib/domain-validation";
 import {
-  backfillWildcardDomains,
+  applyWildcardConfig,
   getDomainByName,
   getServerIp,
+  removeWildcardConfig,
   syncCaddyConfig,
+  WildcardCaddySyncError,
 } from "@/lib/domains";
 import { getFrostBackupStatus } from "@/lib/frost-db-backup";
 import {
@@ -29,6 +30,7 @@ import {
   getOrCreateManifestState,
   saveGitHubAppCredentials,
 } from "@/lib/github";
+import { redactErrorMessage } from "@/lib/redact";
 import { assertDemoWriteAllowed } from "./demo-guards";
 import { os } from "./orpc";
 
@@ -319,16 +321,32 @@ export const settings = {
 
   wildcard: {
     get: os.settings.wildcard.get.handler(async () => {
-      const [wildcardDomain, dnsProvider, dnsApiToken] = await Promise.all([
+      const [
+        rawWildcardDomain,
+        rawRequestedWildcardDomain,
+        rawLastError,
+        rawDnsProvider,
+        dnsApiToken,
+      ] = await Promise.all([
         getSetting("wildcard_domain"),
+        getSetting("wildcard_requested_domain"),
+        getSetting("wildcard_last_error"),
         getSetting("dns_provider"),
         getSetting("dns_api_token"),
       ]);
 
+      const activeWildcardDomain = rawWildcardDomain || null;
+      const requestedWildcardDomain = rawRequestedWildcardDomain || null;
+      const lastError = rawLastError || null;
+      const dnsProvider = rawDnsProvider || null;
+
       return {
-        wildcardDomain,
+        wildcardDomain: activeWildcardDomain,
+        activeWildcardDomain,
+        requestedWildcardDomain,
+        lastError,
         dnsProvider,
-        configured: Boolean(wildcardDomain && dnsProvider && dnsApiToken),
+        configured: Boolean(activeWildcardDomain && dnsProvider && dnsApiToken),
         hasToken: Boolean(dnsApiToken),
       };
     }),
@@ -344,50 +362,82 @@ export const settings = {
         });
       }
 
+      const email = await getSetting("email");
+      if (!email) {
+        throw new ORPCError("BAD_REQUEST", {
+          message:
+            "SSL email must be configured before enabling a wildcard domain",
+        });
+      }
+
       let dnsWarning: string | undefined;
       try {
         const serverIp = await getServerIp();
         await createWildcardARecord(dnsApiToken, wildcardDomain, serverIp);
       } catch (error) {
-        dnsWarning =
-          error instanceof Error ? error.message : "DNS record creation failed";
+        dnsWarning = redactErrorMessage(
+          error,
+          [dnsApiToken],
+          "DNS record creation failed",
+        );
       }
 
-      await setSetting("wildcard_domain", wildcardDomain);
-      await setSetting("dns_provider", dnsProvider);
-      await setSetting("dns_api_token", encryptVersionedSecret(dnsApiToken));
-
-      const backfilledCount = await backfillWildcardDomains();
-
-      let caddyWarning: string | undefined;
       try {
-        await syncCaddyConfig();
-      } catch (error) {
-        console.error("Failed to sync Caddy config:", error);
-        caddyWarning =
-          error instanceof Error ? error.message : "Caddy config sync failed";
-      }
+        const result = await applyWildcardConfig({
+          wildcardDomain,
+          dnsProvider,
+          dnsApiToken,
+        });
 
-      return { success: true, dnsWarning, caddyWarning, backfilledCount };
+        return {
+          success: true,
+          activeWildcardDomain: result.activeWildcardDomain,
+          requestedWildcardDomain: result.requestedWildcardDomain,
+          dnsWarning,
+          backfilledCount: result.backfilledCount,
+          migratedCount: result.migratedCount,
+        };
+      } catch (error) {
+        const redactedMessage = redactErrorMessage(
+          error,
+          [dnsApiToken],
+          "Caddy config sync failed",
+        );
+        console.error("Failed to sync Caddy config:", redactedMessage);
+
+        if (error instanceof WildcardCaddySyncError) {
+          throw new ORPCError("BAD_GATEWAY", {
+            message: redactedMessage,
+            data: {
+              activeWildcardDomain: error.activeWildcardDomain,
+              requestedWildcardDomain: error.requestedWildcardDomain,
+            },
+          });
+        }
+
+        throw new ORPCError("INTERNAL_SERVER_ERROR", {
+          message: redactedMessage,
+        });
+      }
     }),
 
     delete: os.settings.wildcard.delete.handler(async () => {
       assertDemoWriteAllowed("wildcard changes");
 
-      await setSetting("wildcard_domain", "");
-      await setSetting("dns_provider", "");
-      await setSetting("dns_api_token", "");
-
-      let caddyWarning: string | undefined;
       try {
-        await syncCaddyConfig();
+        await removeWildcardConfig();
+        return { success: true };
       } catch (error) {
-        console.error("Failed to sync Caddy config:", error);
-        caddyWarning =
-          error instanceof Error ? error.message : "Caddy config sync failed";
+        const redactedMessage = redactErrorMessage(
+          error,
+          [],
+          "Caddy config sync failed",
+        );
+        console.error("Failed to sync Caddy config:", redactedMessage);
+        throw new ORPCError("BAD_GATEWAY", {
+          message: redactedMessage,
+        });
       }
-
-      return { success: true, caddyWarning };
     }),
 
     test: os.settings.wildcard.test.handler(async ({ input }) => {
@@ -410,8 +460,11 @@ export const settings = {
       } catch (error) {
         return {
           valid: false,
-          error:
-            error instanceof Error ? error.message : "Failed to verify token",
+          error: redactErrorMessage(
+            error,
+            [dnsApiToken],
+            "Failed to verify token",
+          ),
         };
       }
     }),
