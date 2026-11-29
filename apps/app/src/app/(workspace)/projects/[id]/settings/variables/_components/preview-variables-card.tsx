@@ -1,6 +1,7 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { EnvVarEditor } from "@/components/env-var-editor";
@@ -87,6 +88,17 @@ export function PreviewVariablesCard({ projectId }: PreviewVariablesCardProps) {
         </Button>
       }
     >
+      {!project.previewsEnabled && (
+        <p className="mb-4 rounded-md border border-neutral-800 bg-neutral-800/30 px-3 py-2 text-xs text-neutral-400">
+          Preview environments are currently disabled for this project.{" "}
+          <Link
+            href={`/projects/${projectId}/settings`}
+            className="text-neutral-200 underline underline-offset-2 hover:text-white"
+          >
+            Enable in General settings
+          </Link>
+        </p>
+      )}
       <div className="mb-6 flex items-start justify-between gap-4 rounded-md border border-neutral-800 bg-neutral-800/30 p-3">
         <div className="space-y-1">
           <Label
