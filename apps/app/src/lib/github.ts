@@ -727,7 +727,7 @@ export async function findOpenPRsForBranch(
   const { owner, repo } = parsed;
 
   const res = await fetch(
-    `${GITHUB_API}/repos/${owner}/${repo}/pulls?state=open&head=${owner}:${branch}`,
+    `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`,
     {
       headers: {
         Accept: "application/vnd.github+json",
@@ -772,7 +772,7 @@ export async function fetchRepoTree(
   const { owner, repo } = parsed;
 
   const res = await fetch(
-    `${GITHUB_API}/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`,
+    `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
     {
       headers: {
         Accept: "application/vnd.github+json",
@@ -900,8 +900,13 @@ export async function fetchFileContent(
   const token = await generateInstallationToken(repoUrl);
   const { owner, repo } = parsed;
 
+  const encodedFilePath = filePath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+
   const res = await fetch(
-    `${GITHUB_API}/repos/${owner}/${repo}/contents/${filePath}?ref=${branch}`,
+    `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedFilePath}?ref=${encodeURIComponent(branch)}`,
     {
       headers: {
         Accept: "application/vnd.github.raw+json",

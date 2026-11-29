@@ -32,7 +32,11 @@ function parseDfDevice(dfOutput: string): string {
   if (lines.length < 2) {
     return "";
   }
-  const fields = lines[lines.length - 1]!.split(/\s+/);
+  const lastLine = lines[lines.length - 1];
+  if (!lastLine) {
+    return "";
+  }
+  const fields = lastLine.split(/\s+/);
   return fields[0] ?? "";
 }
 

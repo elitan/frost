@@ -55,20 +55,20 @@ export const servicesContract = {
         buildContext: z.string().optional(),
         imageUrl: z.string().optional(),
         envVars: z.array(envVarSchema).default([]),
-        containerPort: z.number().min(1).max(65535).optional(),
+        containerPort: z.number().int().min(1).max(65535).optional(),
         serviceTemplateId: z.string().optional(),
         healthCheckPath: z.string().optional(),
-        healthCheckTimeout: z.number().optional(),
+        healthCheckTimeout: z.number().int().min(1).max(300).optional(),
         memoryLimit: z
           .string()
           .regex(/^\d+[kmg]$/i)
           .optional(),
         cpuLimit: z.number().min(0.1).max(64).optional(),
-        shutdownTimeout: z.number().min(1).max(300).optional(),
-        drainTimeout: z.number().min(0).max(300).optional(),
+        shutdownTimeout: z.number().int().min(1).max(300).optional(),
+        drainTimeout: z.number().int().min(0).max(300).optional(),
         registryId: z.string().optional(),
         frostFilePath: z.string().optional(),
-        replicaCount: z.number().min(1).max(10).optional(),
+        replicaCount: z.number().int().min(1).max(10).optional(),
       }),
     )
     .output(servicesSchema),
@@ -84,14 +84,14 @@ export const servicesContract = {
           .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/)
           .optional(),
         envVars: z.array(envVarSchema).optional(),
-        containerPort: z.number().min(1).max(65535).optional(),
+        containerPort: z.number().int().min(1).max(65535).optional(),
         branch: z.string().optional(),
         dockerfilePath: z.string().optional(),
         buildContext: z.string().nullable().optional(),
         repoUrl: z.string().optional(),
         imageUrl: z.string().optional(),
         healthCheckPath: z.string().nullable().optional(),
-        healthCheckTimeout: z.number().min(1).max(300).optional(),
+        healthCheckTimeout: z.number().int().min(1).max(300).optional(),
         autoDeployEnabled: z.boolean().optional(),
         memoryLimit: z
           .string()
@@ -99,9 +99,9 @@ export const servicesContract = {
           .nullable()
           .optional(),
         cpuLimit: z.number().min(0.1).max(64).nullable().optional(),
-        shutdownTimeout: z.number().min(1).max(300).nullable().optional(),
-        drainTimeout: z.number().min(0).max(300).nullable().optional(),
-        requestTimeout: z.number().min(1).max(3600).nullable().optional(),
+        shutdownTimeout: z.number().int().min(1).max(300).nullable().optional(),
+        drainTimeout: z.number().int().min(0).max(300).nullable().optional(),
+        requestTimeout: z.number().int().min(1).max(3600).nullable().optional(),
         scaleToZeroMinutes: z
           .number()
           .int()
@@ -113,7 +113,7 @@ export const servicesContract = {
         registryId: z.string().nullable().optional(),
         command: z.string().nullable().optional(),
         frostFilePath: z.string().nullable().optional(),
-        replicaCount: z.number().min(1).max(10).optional(),
+        replicaCount: z.number().int().min(1).max(10).optional(),
       }),
     )
     .output(servicesSchema),
@@ -188,9 +188,9 @@ export const servicesContract = {
             name: z.string().min(1),
             dockerfilePath: z.string(),
             buildContext: z.string(),
-            containerPort: z.number().min(1).max(65535).optional(),
+            containerPort: z.number().int().min(1).max(65535).optional(),
             healthCheckPath: z.string().optional(),
-            healthCheckTimeout: z.number().optional(),
+            healthCheckTimeout: z.number().int().min(1).max(300).optional(),
             memoryLimit: z
               .string()
               .regex(/^\d+[kmg]$/i)

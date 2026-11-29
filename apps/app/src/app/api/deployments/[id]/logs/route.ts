@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { streamContainerLogs } from "@/lib/docker";
+import { parseLogTailParam } from "@/lib/request-utils";
 
 export async function GET(
   request: Request,
@@ -7,7 +8,7 @@ export async function GET(
 ) {
   const { id } = await params;
   const url = new URL(request.url);
-  const tail = parseInt(url.searchParams.get("tail") || "100", 10);
+  const tail = parseLogTailParam(url.searchParams.get("tail"));
   const replicaFilter = url.searchParams.get("replica");
 
   const deployment = await db
@@ -40,7 +41,10 @@ export async function GET(
       .map((r) => ({ containerId: r.containerId, index: r.replicaIndex }));
 
     if (replicaFilter !== null) {
-      const filterIdx = parseInt(replicaFilter, 10);
+      if (!/^\d+$/.test(replicaFilter)) {
+        return new Response("Invalid replica parameter", { status: 400 });
+      }
+      const filterIdx = Number.parseInt(replicaFilter, 10);
       containers = containers.filter((c) => c.index === filterIdx);
     }
   } else if (deployment.containerId) {
@@ -60,35 +64,18 @@ export async function GET(
 
   const stream = new ReadableStream({
     start(controller) {
-      for (const container of containers) {
-        const { stop } = streamContainerLogs(container.containerId, {
-          tail,
-          timestamps: true,
-          onData(line) {
-            if (stopped) return;
-            const prefixed = multiReplica
-              ? `[replica-${container.index}] ${line}`
-              : line;
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify(prefixed)}\n\n`),
-            );
-          },
-          onError(err) {
-            if (stopped) return;
-            controller.enqueue(
-              encoder.encode(
-                `data: ${JSON.stringify({ error: err.message })}\n\n`,
-              ),
-            );
-          },
-          onClose() {
-            if (stopped) return;
-          },
-        });
-        stopFns.push(stop);
+      if (request.signal.aborted) {
+        stopped = true;
+        try {
+          controller.close();
+        } catch {}
+        return;
       }
 
-      request.signal.addEventListener("abort", () => {
+      let openCount = containers.length;
+
+      function closeAll(): void {
+        if (stopped) return;
         stopped = true;
         for (const fn of stopFns) fn();
         try {
@@ -96,7 +83,48 @@ export async function GET(
         } catch {
           // already closed
         }
-      });
+      }
+
+      function safeEnqueue(payload: Uint8Array): void {
+        if (stopped) return;
+        try {
+          controller.enqueue(payload);
+        } catch {
+          closeAll();
+        }
+      }
+
+      for (const container of containers) {
+        const { stop } = streamContainerLogs(container.containerId, {
+          tail,
+          timestamps: true,
+          onData(line) {
+            const prefixed = multiReplica
+              ? `[replica-${container.index}] ${line}`
+              : line;
+            safeEnqueue(
+              encoder.encode(`data: ${JSON.stringify(prefixed)}\n\n`),
+            );
+          },
+          onError(err) {
+            safeEnqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ error: err.message })}\n\n`,
+              ),
+            );
+          },
+          onClose() {
+            if (stopped) return;
+            openCount -= 1;
+            if (openCount <= 0) {
+              closeAll();
+            }
+          },
+        });
+        stopFns.push(stop);
+      }
+
+      request.signal.addEventListener("abort", closeAll, { once: true });
     },
     cancel() {
       stopped = true;

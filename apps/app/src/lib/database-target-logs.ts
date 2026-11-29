@@ -62,36 +62,52 @@ export async function streamDatabaseTargetLogs(input: {
 
   const stream = new ReadableStream({
     start(controller) {
+      if (input.request.signal.aborted) {
+        stopped = true;
+        try {
+          controller.close();
+        } catch {}
+        return;
+      }
+
+      function safeClose(): void {
+        if (stopped) return;
+        stopped = true;
+        stopLogStream?.();
+        try {
+          controller.close();
+        } catch {}
+      }
+
+      function safeEnqueue(payload: Uint8Array): void {
+        if (stopped) return;
+        try {
+          controller.enqueue(payload);
+        } catch {
+          safeClose();
+        }
+      }
+
       const { stop } = streamContainerLogs(providerRef.containerName, {
         tail: input.tail,
         timestamps: true,
         onData(line) {
-          if (stopped) return;
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify(line)}\n\n`),
-          );
+          safeEnqueue(encoder.encode(`data: ${JSON.stringify(line)}\n\n`));
         },
         onError(err) {
-          if (stopped) return;
-          controller.enqueue(
+          safeEnqueue(
             encoder.encode(
               `data: ${JSON.stringify({ error: err.message })}\n\n`,
             ),
           );
         },
         onClose() {
-          if (stopped) return;
+          safeClose();
         },
       });
       stopLogStream = stop;
 
-      input.request.signal.addEventListener("abort", () => {
-        stopped = true;
-        stopLogStream?.();
-        try {
-          controller.close();
-        } catch {}
-      });
+      input.request.signal.addEventListener("abort", safeClose, { once: true });
     },
     cancel() {
       stopped = true;

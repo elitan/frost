@@ -284,16 +284,21 @@ export async function createObjectStorageBucket(
   const bucketInfo = await createGarageBucket(containerId, name);
   const id = newObjectStorageBucketId();
 
-  await db
-    .insertInto("objectStorageBuckets")
-    .values({
-      id,
-      objectStorageId: input.objectStorageId,
-      garageBucketId: bucketInfo.id,
-      name,
-      createdAt: Date.now(),
-    })
-    .execute();
+  try {
+    await db
+      .insertInto("objectStorageBuckets")
+      .values({
+        id,
+        objectStorageId: input.objectStorageId,
+        garageBucketId: bucketInfo.id,
+        name,
+        createdAt: Date.now(),
+      })
+      .execute();
+  } catch (error) {
+    await deleteGarageBucket(containerId, bucketInfo.id).catch(() => undefined);
+    throw error;
+  }
 
   const bucket = await db
     .selectFrom("objectStorageBuckets")
@@ -427,8 +432,9 @@ export async function listObjectStorageBucketObjects(
     garageBucketId: bucket.garageBucketId,
   });
 
+  let client: ReturnType<typeof createObjectStorageS3Client> | null = null;
   try {
-    const client = createObjectStorageS3Client({
+    client = createObjectStorageS3Client({
       endpoint: getRuntimeLocalS3Endpoint(runtime.hostPort),
       region: getObjectStorageSigningRegion(objectStorage.region),
       credentials: browserSession.credentials,
@@ -444,6 +450,7 @@ export async function listObjectStorageBucketObjects(
   } catch (error) {
     throw objectStorageValidation(getErrorMessage(error));
   } finally {
+    client?.destroy?.();
     await browserSession.cleanup();
   }
 }

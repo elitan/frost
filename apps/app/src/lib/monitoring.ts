@@ -117,11 +117,22 @@ export async function getSystemStats(): Promise<SystemStats> {
   let diskPercent = 0;
 
   try {
-    const { stdout } = await execAsync("df -k / | tail -1");
+    const { stdout } = await execAsync("df -P -k / | tail -1", {
+      timeout: 10_000,
+    });
     const parts = stdout.trim().split(/\s+/);
-    diskTotal = parseInt(parts[1], 10) * 1024;
-    diskUsed = parseInt(parts[2], 10) * 1024;
-    diskPercent = Math.round((diskUsed / diskTotal) * 100 * 10) / 10;
+    const parsedTotal = Number.parseInt(parts[1] ?? "", 10) * 1024;
+    const parsedUsed = Number.parseInt(parts[2] ?? "", 10) * 1024;
+    if (
+      Number.isFinite(parsedTotal) &&
+      parsedTotal > 0 &&
+      Number.isFinite(parsedUsed) &&
+      parsedUsed >= 0
+    ) {
+      diskTotal = parsedTotal;
+      diskUsed = parsedUsed;
+      diskPercent = Math.round((diskUsed / diskTotal) * 100 * 10) / 10;
+    }
   } catch {
     // ignore disk errors
   }
@@ -173,14 +184,18 @@ export async function getContainerStats(): Promise<ContainerStats[]> {
   try {
     const { stdout: psOut } = await execAsync(
       `docker ps --filter "label=frost.managed=true" --format '{{.ID}}\t{{.Label "frost.service.id"}}'`,
+      { timeout: 10_000 },
     );
 
     const serviceMap = parseContainerServiceMap(psOut);
     if (serviceMap.size === 0) return [];
 
-    const ids = Array.from(serviceMap.keys()).join(" ");
+    // Query all running containers without passing explicit IDs so a single
+    // container stopping between `docker ps` and `docker stats` cannot fail
+    // the entire batch.
     const { stdout } = await execAsync(
-      `docker stats --no-stream --format '{{json .}}' ${ids}`,
+      `docker stats --no-stream --format '{{json .}}'`,
+      { timeout: 10_000 },
     );
 
     if (!stdout.trim()) return [];
@@ -191,11 +206,12 @@ export async function getContainerStats(): Promise<ContainerStats[]> {
       if (!line) continue;
       try {
         const data = JSON.parse(line);
+        const containerId: string = data.ID || data.Container;
+        const shortId = String(containerId ?? "").substring(0, 12);
+        if (!serviceMap.has(shortId)) continue;
         const [memUsage, memLimit] = (data.MemUsage || "0B / 0B").split(" / ");
         const [netRx, netTx] = (data.NetIO || "0B / 0B").split(" / ");
-        const containerId: string = data.ID || data.Container;
-        const serviceId =
-          serviceMap.get(String(containerId ?? "").substring(0, 12)) || null;
+        const serviceId = serviceMap.get(shortId) || null;
 
         containers.push({
           containerId,

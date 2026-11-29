@@ -379,13 +379,18 @@ export class ZfsBranchStorage implements BranchStorageBackend {
         this.zfsCommand,
         buildZfsCloneArgs(snapshotName, targetDatasetPath, targetMountPath),
       );
+      await this.mountDataset(targetDatasetPath);
     } catch (error) {
+      await runExec(this.zfsCommand, [
+        "destroy",
+        "-r",
+        targetDatasetPath,
+      ]).catch(() => undefined);
       await runExec(this.zfsCommand, ["destroy", snapshotName]).catch(
         () => undefined,
       );
       throw error;
     }
-    await this.mountDataset(targetDatasetPath);
 
     return this.toHandle(targetStorageRef);
   }
@@ -407,12 +412,14 @@ export class ZfsBranchStorage implements BranchStorageBackend {
       backupDatasetPath,
     ]);
 
+    let renamedStaged = false;
     try {
       await runExec(this.zfsCommand, [
         "rename",
         stagedDatasetPath,
         liveDatasetPath,
       ]);
+      renamedStaged = true;
       await runExec(this.zfsCommand, [
         "set",
         `mountpoint=${liveMountPath}`,
@@ -420,11 +427,20 @@ export class ZfsBranchStorage implements BranchStorageBackend {
       ]);
       await this.mountDataset(liveDatasetPath);
     } catch (error) {
+      if (renamedStaged) {
+        await this.unmountDataset(liveDatasetPath).catch(() => undefined);
+        await runExec(this.zfsCommand, [
+          "rename",
+          liveDatasetPath,
+          stagedDatasetPath,
+        ]).catch(() => undefined);
+      }
       await runExec(this.zfsCommand, [
         "rename",
         backupDatasetPath,
         liveDatasetPath,
       ]).catch(() => undefined);
+      await this.mountDataset(liveDatasetPath).catch(() => undefined);
       throw error;
     }
 

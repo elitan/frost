@@ -1535,10 +1535,10 @@ export async function createDatabase(input: {
       storageMountPath,
       portBinding: "all",
     });
-    await waitForTargetReady(input.engine, providerRef);
     rollback.add(async () => {
       await stopContainer(providerRef.containerName);
     });
+    await waitForTargetReady(input.engine, providerRef);
 
     if (postgresStorageHandle) {
       applyProviderRefStorage(providerRef, postgresStorageHandle);
@@ -1676,11 +1676,10 @@ async function createDatabaseTargetUnlocked(input: {
         portBinding: "all",
       });
     }
-    await waitForTargetReady(database.engine as DatabaseEngine, providerRef);
-
     rollback.add(async () => {
       await stopContainer(providerRef.containerName);
     });
+    await waitForTargetReady(database.engine as DatabaseEngine, providerRef);
 
     await db
       .insertInto("databaseTargets")
@@ -1797,7 +1796,7 @@ async function resetDatabaseTargetUnlocked(input: {
   };
 
   const resetHostPort = getTargetRuntimeHostPort(target, currentRef);
-  let nextRef: ProviderRef;
+  let nextRef: ProviderRef | null = null;
   try {
     nextRef = await createTargetRuntime({
       databaseId: database.id,
@@ -1813,6 +1812,9 @@ async function resetDatabaseTargetUnlocked(input: {
     });
     await waitForTargetReady("postgres", nextRef);
   } catch (error) {
+    if (nextRef) {
+      await stopContainer(nextRef.containerName).catch(() => undefined);
+    }
     const message =
       error instanceof Error ? error.message : "Reset failed while starting";
     await setTargetStoppedState({
@@ -1864,7 +1866,7 @@ async function startDatabaseTargetUnlocked(input: {
   );
   const providerRef = parseProviderRef(target.providerRefJson);
   const runtimeHostPort = getTargetRuntimeHostPort(target, providerRef);
-  let nextRef: ProviderRef;
+  let nextRef: ProviderRef | null = null;
   let nextRuntimeHostPort = runtimeHostPort;
 
   try {
@@ -1926,6 +1928,9 @@ async function startDatabaseTargetUnlocked(input: {
     await reconnectPostgresDatabaseNetwork(database);
     return updated;
   } catch (error) {
+    if (nextRef) {
+      await stopContainer(nextRef.containerName).catch(() => undefined);
+    }
     const message =
       error instanceof Error ? error.message : "Target failed to start";
     await setTargetStoppedState({
@@ -2267,29 +2272,63 @@ export async function assertDatabaseRemovable(
   await loadDatabaseForDeletion(databaseId);
 }
 
+function withSortedDatabaseTargetLocks<T>(
+  targetIds: string[],
+  task: () => Promise<T>,
+): Promise<T> {
+  const sortedIds = [...new Set(targetIds)].sort();
+  let run = task;
+  for (let i = sortedIds.length - 1; i >= 0; i -= 1) {
+    const id = sortedIds[i];
+    const next = run;
+    run = () => withDatabaseTargetLock(id, next);
+  }
+  return run();
+}
+
 export async function deleteDatabase(databaseId: string): Promise<void> {
-  const { database, parsedTargets } = await loadDatabaseForDeletion(databaseId);
-  const isPostgres = database.engine === "postgres";
+  const initialTargets = await db
+    .selectFrom("databaseTargets")
+    .select("id")
+    .where("databaseId", "=", databaseId)
+    .execute();
 
-  for (const { target, providerRef } of parsedTargets) {
-    await stopDatabaseTargetGateway(target.id);
-    await removeDatabaseProxy(target.id);
-    clearTargetActivityWrite(target.id);
-    await stopContainer(providerRef.containerName);
-  }
+  await withSortedDatabaseTargetLocks(
+    initialTargets.map((row) => row.id),
+    async function deleteLockedTargets() {
+      await withLock(
+        `db-network:${databaseId}`,
+        async function deleteLockedNetwork() {
+          const { database, parsedTargets } =
+            await loadDatabaseForDeletion(databaseId);
+          const isPostgres = database.engine === "postgres";
 
-  if (isPostgres) {
-    await removePostgresStoragesInDependencyOrder(
-      parsedTargets.map(function toStorage({ providerRef }) {
-        return getPostgresStorageMetadata(providerRef);
-      }),
-    );
-    for (const { target } of parsedTargets) {
-      await removeSSLCerts(target.id);
-    }
-  }
+          for (const { target, providerRef } of parsedTargets) {
+            await stopDatabaseTargetGateway(target.id);
+            await removeDatabaseProxy(target.id);
+            clearTargetActivityWrite(target.id);
+            await stopContainer(providerRef.containerName);
+          }
 
-  await db.deleteFrom("databases").where("id", "=", database.id).execute();
+          if (isPostgres) {
+            await removePostgresStoragesInDependencyOrder(
+              parsedTargets.map(function toStorage({ providerRef }) {
+                return getPostgresStorageMetadata(providerRef);
+              }),
+            );
+            for (const { target } of parsedTargets) {
+              await removeSSLCerts(target.id);
+            }
+          }
+
+          await db
+            .deleteFrom("databases")
+            .where("id", "=", database.id)
+            .execute();
+        },
+      );
+    },
+  );
 }
 
 /**
@@ -2395,9 +2434,10 @@ async function deployDatabaseTargetUnlocked(
   const database = await getDatabaseById(target.databaseId);
   const providerRef = parseProviderRef(target.providerRefJson);
 
+  let nextRef: ProviderRef | null = null;
   try {
     const runtimeHostPort = getTargetRuntimeHostPort(target, providerRef);
-    const nextRef = await recreateTargetRuntime({
+    nextRef = await recreateTargetRuntime({
       database,
       target,
       providerRef,
@@ -2427,6 +2467,9 @@ async function deployDatabaseTargetUnlocked(
       message: "Target redeployed",
     });
   } catch (error) {
+    if (nextRef) {
+      await stopContainer(nextRef.containerName).catch(() => undefined);
+    }
     const message =
       error instanceof Error ? error.message : "Target failed to redeploy";
     await setTargetStoppedState({
@@ -2530,7 +2573,12 @@ export async function runPostgresTargetSql(input: {
   try {
     const { stdout, stderr } = await execFileAsync("docker", args, {
       maxBuffer: POSTGRES_QUERY_MAX_BUFFER_BYTES,
-      env: { ...process.env, PGPASSWORD: providerRef.password },
+      timeout: 30_000,
+      env: {
+        ...process.env,
+        PGPASSWORD: providerRef.password,
+        PGOPTIONS: "-c statement_timeout=30000",
+      },
     });
     const parsed = parsePostgresQueryOutput({
       output: stdout,
@@ -2638,17 +2686,6 @@ async function patchDatabaseTargetRuntimeSettingsUnlocked(input: {
     }
   }
 
-  if (nameChanged || hostnameChanged) {
-    await db
-      .updateTable("databaseTargets")
-      .set({
-        name: nextName,
-        hostname: nextHostname,
-      })
-      .where("id", "=", target.id)
-      .execute();
-  }
-
   let nextTtlValue = target.ttlValue;
   let nextTtlUnit = target.ttlUnit;
 
@@ -2689,8 +2726,8 @@ async function patchDatabaseTargetRuntimeSettingsUnlocked(input: {
     throw new Error("Scale to zero is only available for postgres branches");
   }
 
-  const scaleToZeroChanged =
-    nextScaleToZeroMinutes !== target.scaleToZeroMinutes;
+  const scaleToZeroToggled =
+    (target.scaleToZeroMinutes !== null) !== (nextScaleToZeroMinutes !== null);
 
   if (input.memoryLimit === null || input.cpuLimit === null) {
     throw new Error("Clearing branch limits is not supported yet");
@@ -2726,7 +2763,18 @@ async function patchDatabaseTargetRuntimeSettingsUnlocked(input: {
       .execute();
   }
 
-  if (scaleToZeroChanged) {
+  if (nameChanged || hostnameChanged) {
+    await db
+      .updateTable("databaseTargets")
+      .set({
+        name: nextName,
+        hostname: nextHostname,
+      })
+      .where("id", "=", target.id)
+      .execute();
+  }
+
+  if (scaleToZeroToggled) {
     const currentProviderRef = parseProviderRef(
       (await getTargetById(target.id)).providerRefJson,
     );
@@ -2827,12 +2875,6 @@ async function patchDatabaseTargetRuntimeSettingsUnlocked(input: {
         });
       }
     }
-  } else if (nextScaleToZeroMinutes !== null) {
-    await db
-      .updateTable("databaseTargets")
-      .set({ scaleToZeroMinutes: nextScaleToZeroMinutes })
-      .where("id", "=", target.id)
-      .execute();
   }
 
   if (
@@ -2853,7 +2895,7 @@ async function patchDatabaseTargetRuntimeSettingsUnlocked(input: {
 
   if (
     database.engine === "postgres" &&
-    (nameChanged || hostnameChanged || scaleToZeroChanged)
+    (nameChanged || hostnameChanged || scaleToZeroToggled)
   ) {
     await reconnectPostgresDatabaseNetwork(database);
   }

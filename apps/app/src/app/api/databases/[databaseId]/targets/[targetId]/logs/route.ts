@@ -1,4 +1,5 @@
 import { streamDatabaseTargetLogs } from "@/lib/database-target-logs";
+import { parseLogTailParam } from "@/lib/request-utils";
 
 export async function GET(
   request: Request,
@@ -6,7 +7,7 @@ export async function GET(
 ) {
   const { databaseId, targetId } = await params;
   const url = new URL(request.url);
-  const tail = parseInt(url.searchParams.get("tail") || "100", 10);
+  const tail = parseLogTailParam(url.searchParams.get("tail"));
 
   return streamDatabaseTargetLogs({
     databaseId,

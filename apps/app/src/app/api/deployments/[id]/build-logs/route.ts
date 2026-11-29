@@ -30,18 +30,29 @@ export async function GET(
       let lineBuffer = "";
       let heartbeat: ReturnType<typeof setInterval> | null = null;
 
+      function safeEnqueue(payload: Uint8Array): boolean {
+        if (stopped) return false;
+        try {
+          controller.enqueue(payload);
+          return true;
+        } catch {
+          stop(false);
+          return false;
+        }
+      }
+
       function pushChunk(chunk: string): void {
-        if (!chunk) return;
+        if (!chunk || stopped) return;
         lineBuffer += chunk;
         const lines = lineBuffer.split("\n");
         lineBuffer = lines.pop() ?? "";
         for (const line of lines) {
-          controller.enqueue(encodeData(encoder, line));
+          if (!safeEnqueue(encodeData(encoder, line))) return;
         }
       }
 
       function handleAbort(): void {
-        stop();
+        stop(false);
       }
 
       const unsubscribe = subscribeBuildLogChunks(id, function onChunk(chunk) {
@@ -49,7 +60,7 @@ export async function GET(
         pushChunk(chunk);
       });
 
-      function stop(): void {
+      function stop(flushBuffer: boolean): void {
         if (stopped) return;
         stopped = true;
         if (heartbeat) {
@@ -58,8 +69,10 @@ export async function GET(
         }
         unsubscribe();
         request.signal.removeEventListener("abort", handleAbort);
-        if (lineBuffer) {
-          controller.enqueue(encodeData(encoder, lineBuffer));
+        if (flushBuffer && lineBuffer) {
+          try {
+            controller.enqueue(encodeData(encoder, lineBuffer));
+          } catch {}
           lineBuffer = "";
         }
         try {
@@ -67,20 +80,26 @@ export async function GET(
         } catch {}
       }
 
+      if (request.signal.aborted) {
+        stop(false);
+        cleanup = () => stop(false);
+        return;
+      }
+
       pushChunk(deployment.buildLog ?? "");
 
-      request.signal.addEventListener("abort", handleAbort);
+      request.signal.addEventListener("abort", handleAbort, { once: true });
 
       if (isActiveDeploymentStatus(deployment.status)) {
         heartbeat = setInterval(function sendHeartbeat() {
           if (stopped) return;
-          controller.enqueue(encoder.encode(": ping\n\n"));
+          safeEnqueue(encoder.encode(": ping\n\n"));
         }, 15000);
       } else {
-        stop();
+        stop(true);
       }
 
-      cleanup = stop;
+      cleanup = () => stop(false);
     },
     cancel() {
       cleanup();
