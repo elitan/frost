@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -41,8 +42,10 @@ export function WildcardSection() {
   const { data: settings } = useQuery(orpc.settings.get.queryOptions());
 
   useEffect(() => {
-    if (config?.wildcardDomain) {
-      setDomain(config.wildcardDomain);
+    const initialDomain =
+      config?.activeWildcardDomain ?? config?.wildcardDomain ?? "";
+    if (initialDomain) {
+      setDomain(initialDomain);
     }
   }, [config]);
 
@@ -69,37 +72,43 @@ export function WildcardSection() {
             duration: 10000,
           });
         }
-        if (data.caddyWarning) {
-          toast.warning("Caddy config sync failed", {
-            description: data.caddyWarning,
-            duration: 10000,
-          });
+        const summaryParts: string[] = [];
+        if (data.migratedCount > 0) {
+          summaryParts.push(
+            `Migrated ${data.migratedCount} existing ${data.migratedCount === 1 ? "route" : "routes"}.`,
+          );
         }
-        toast.success("Wildcard domain saved", {
-          description: "New services will get subdomains automatically.",
+        if (data.backfilledCount > 0) {
+          summaryParts.push(
+            `Added ${data.backfilledCount} new ${data.backfilledCount === 1 ? "route" : "routes"}.`,
+          );
+        }
+        toast.success("Wildcard domain active", {
+          description:
+            summaryParts.length > 0
+              ? summaryParts.join(" ")
+              : "New services will get subdomains automatically.",
         });
         setApiToken("");
+        setTokenValid(null);
         await queryClient.refetchQueries({
           queryKey: orpc.settings.wildcard.get.key(),
         });
       },
-      onError: (err) => {
+      onError: async (err) => {
         setError(
           err instanceof Error ? err.message : "Failed to save settings",
         );
+        await queryClient.refetchQueries({
+          queryKey: orpc.settings.wildcard.get.key(),
+        });
       },
     }),
   );
 
   const removeMutation = useMutation(
     orpc.settings.wildcard.delete.mutationOptions({
-      onSuccess: async (data) => {
-        if (data.caddyWarning) {
-          toast.warning("Caddy config sync failed", {
-            description: data.caddyWarning,
-            duration: 10000,
-          });
-        }
+      onSuccess: async () => {
         setShowRemoveDialog(false);
         toast.success("Wildcard domain removed");
         setDomain("");
@@ -149,6 +158,13 @@ export function WildcardSection() {
 
   const testing = testMutation.isPending;
   const saving = saveMutation.isPending || removeMutation.isPending;
+  const activeWildcardDomain =
+    config?.activeWildcardDomain ?? config?.wildcardDomain ?? null;
+  const failedRequestedDomain =
+    config?.requestedWildcardDomain &&
+    config.requestedWildcardDomain !== activeWildcardDomain
+      ? config.requestedWildcardDomain
+      : null;
 
   return (
     <>
@@ -157,18 +173,9 @@ export function WildcardSection() {
         description="Auto-generate subdomains for services with wildcard SSL. Requires DNS provider API access for certificate verification."
         learnMoreUrl="https://caddyserver.com/docs/automatic-https#dns-challenge"
         learnMoreText="Learn more about DNS-01 challenge"
-        onSubmit={config?.configured ? undefined : handleSave}
+        onSubmit={handleSave}
         footer={
-          config?.configured ? (
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => setShowRemoveDialog(true)}
-              disabled={demoMode || saving}
-            >
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Remove"}
-            </Button>
-          ) : (
+          <div className="flex items-center gap-2">
             <Button
               type="submit"
               disabled={
@@ -179,16 +186,32 @@ export function WildcardSection() {
                 saving
               }
             >
-              {saving ? (
+              {saveMutation.isPending ? (
                 <>
                   <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
                   Saving...
                 </>
+              ) : config?.configured ? (
+                "Update"
               ) : (
                 "Save"
               )}
             </Button>
-          )
+            {config?.configured && (
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => setShowRemoveDialog(true)}
+                disabled={demoMode || saving}
+              >
+                {removeMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  "Remove"
+                )}
+              </Button>
+            )}
+          </div>
         }
       >
         <div className="space-y-4">
@@ -196,15 +219,34 @@ export function WildcardSection() {
             <DemoModeAlert text="Wildcard settings are locked in demo mode." />
           )}
 
-          {config?.configured && config.wildcardDomain && (
+          {config?.configured && activeWildcardDomain && (
             <StatusNotice
               tone="success"
               icon={<CheckCircle2 className="h-5 w-5" />}
             >
               <span>
-                Wildcard configured for{" "}
-                <strong>*.{config.wildcardDomain}</strong>
+                Active wildcard: <strong>*.{activeWildcardDomain}</strong>
               </span>
+            </StatusNotice>
+          )}
+
+          {failedRequestedDomain && (
+            <StatusNotice
+              tone="danger"
+              icon={<AlertTriangle className="h-5 w-5" />}
+            >
+              <div className="space-y-1">
+                <div>
+                  Last requested switch to{" "}
+                  <strong>*.{failedRequestedDomain}</strong> failed.
+                  {activeWildcardDomain
+                    ? ` *.${activeWildcardDomain} continues serving.`
+                    : ""}
+                </div>
+                {config?.lastError && (
+                  <p className="text-xs opacity-90">{config.lastError}</p>
+                )}
+              </div>
             </StatusNotice>
           )}
 
@@ -246,7 +288,7 @@ export function WildcardSection() {
               onChange={(e) => setDomain(e.target.value.replace(/^\*\./, ""))}
               placeholder="apps.example.com"
               aria-invalid={Boolean(domainError)}
-              disabled={demoMode || Boolean(config?.configured)}
+              disabled={demoMode}
               className="border-neutral-800 bg-neutral-900 text-white placeholder:text-neutral-600 focus-visible:ring-neutral-700"
             />
             {domainError && (
@@ -273,82 +315,82 @@ export function WildcardSection() {
             </p>
           </div>
 
-          {!config?.configured && (
-            <div className="grid gap-2">
-              <Label htmlFor="api-token" className="text-sm text-neutral-400">
-                Cloudflare API Token
-              </Label>
-              <div className="flex gap-2">
-                <Input
-                  id="api-token"
-                  type="password"
-                  value={apiToken}
-                  onChange={(e) => {
-                    setApiToken(e.target.value);
-                    setTokenValid(null);
-                  }}
-                  disabled={demoMode}
-                  placeholder="Enter your Cloudflare API token"
-                  className="border-neutral-800 bg-neutral-900 text-white placeholder:text-neutral-600 focus-visible:ring-neutral-700"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleTestToken}
-                  disabled={demoMode || !apiToken || testing}
-                >
-                  {testing ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    "Test"
-                  )}
-                </Button>
-              </div>
-              <button
+          <div className="grid gap-2">
+            <Label htmlFor="api-token" className="text-sm text-neutral-400">
+              Cloudflare API Token
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                id="api-token"
+                type="password"
+                value={apiToken}
+                onChange={(e) => {
+                  setApiToken(e.target.value);
+                  setTokenValid(null);
+                }}
+                disabled={demoMode}
+                placeholder={
+                  config?.configured
+                    ? "Enter Cloudflare API token to switch or rotate"
+                    : "Enter your Cloudflare API token"
+                }
+                className="border-neutral-800 bg-neutral-900 text-white placeholder:text-neutral-600 focus-visible:ring-neutral-700"
+              />
+              <Button
                 type="button"
-                onClick={() => setShowInstructions(!showInstructions)}
-                className="mt-1 flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300"
+                variant="secondary"
+                onClick={handleTestToken}
+                disabled={demoMode || !apiToken || testing}
               >
-                {showInstructions ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
+                {testing ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  "Test"
                 )}
-                How to create a Cloudflare token
-              </button>
-
-              {showInstructions && (
-                <div className="mt-2 rounded-md bg-neutral-800/50 p-3 text-xs text-neutral-400">
-                  <ol className="list-inside list-decimal space-y-1">
-                    <li>
-                      Go to{" "}
-                      <a
-                        href="https://dash.cloudflare.com/profile/api-tokens"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-blue-400 hover:underline"
-                      >
-                        Cloudflare API Tokens
-                      </a>
-                    </li>
-                    <li>
-                      Click{" "}
-                      <strong className="text-neutral-300">Create Token</strong>
-                    </li>
-                    <li>
-                      Find{" "}
-                      <strong className="text-neutral-300">
-                        Edit zone DNS
-                      </strong>{" "}
-                      → Use template
-                    </li>
-                    <li>Zone Resources → select your domain</li>
-                    <li>Create Token → copy it</li>
-                  </ol>
-                </div>
-              )}
+              </Button>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={() => setShowInstructions(!showInstructions)}
+              className="mt-1 flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300"
+            >
+              {showInstructions ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+              How to create a Cloudflare token
+            </button>
+
+            {showInstructions && (
+              <div className="mt-2 rounded-md bg-neutral-800/50 p-3 text-xs text-neutral-400">
+                <ol className="list-inside list-decimal space-y-1">
+                  <li>
+                    Go to{" "}
+                    <a
+                      href="https://dash.cloudflare.com/profile/api-tokens"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-blue-400 hover:underline"
+                    >
+                      Cloudflare API Tokens
+                    </a>
+                  </li>
+                  <li>
+                    Click{" "}
+                    <strong className="text-neutral-300">Create Token</strong>
+                  </li>
+                  <li>
+                    Find{" "}
+                    <strong className="text-neutral-300">Edit zone DNS</strong>{" "}
+                    → Use template
+                  </li>
+                  <li>Zone Resources → select your domain</li>
+                  <li>Create Token → copy it</li>
+                </ol>
+              </div>
+            )}
+          </div>
 
           {tokenValid !== null && (
             <StatusNotice

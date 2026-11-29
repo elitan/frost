@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
+import { getCaddyAdminUrl } from "./caddy";
 import {
   computeDesiredCaddyConfig,
   type DesiredCaddyConfig,
   syncCaddyConfig,
 } from "./domains";
+import { redactErrorMessage } from "./redact";
 
-const CADDY_ADMIN = "http://localhost:2019";
 const CHECK_INTERVAL_MS = 5 * 60_000;
 // While Caddy is unreachable (restarting/upgrading), check again soon so
 // routes come back quickly once it is up.
@@ -53,7 +54,7 @@ export function isCaddyConfigDrifted(desired: unknown, live: unknown): boolean {
 }
 
 async function fetchLiveCaddyConfig(): Promise<unknown> {
-  const res = await fetch(`${CADDY_ADMIN}/config/`, {
+  const res = await fetch(`${getCaddyAdminUrl()}/config/`, {
     signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`Caddy admin API returned ${res.status}`);
@@ -118,7 +119,10 @@ function checkAndRun(): void {
       }
     })
     .catch((error) => {
-      console.error("[caddy-reconcile] Error:", error);
+      console.error(
+        "[caddy-reconcile] Error:",
+        redactErrorMessage(error, [], "Caddy reconciliation failed"),
+      );
     })
     .finally(() => {
       tickInFlight = false;
