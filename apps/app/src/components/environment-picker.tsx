@@ -51,7 +51,7 @@ export function EnvironmentPicker({
         <button
           type="button"
           aria-label={`Switch environment (current: ${currentName})`}
-          className="inline-flex h-8 max-w-[160px] items-center gap-2 rounded-md border border-transparent px-2 text-sm text-neutral-200 outline-none transition-colors hover:border-neutral-800 hover:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-neutral-400 data-[state=open]:border-neutral-800 data-[state=open]:bg-neutral-900 sm:max-w-[200px]"
+          className="inline-flex h-8 max-w-[112px] shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2 text-sm text-neutral-200 outline-none transition-colors hover:border-neutral-800 hover:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-neutral-400 data-[state=open]:border-neutral-800 data-[state=open]:bg-neutral-900 sm:max-w-[200px]"
         >
           <span
             aria-hidden="true"
