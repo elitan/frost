@@ -15,8 +15,8 @@ import {
   createPreviewEnvironment,
   deletePreviewEnvironmentsForRepo,
   findMatchingServices,
+  findPreviewEnabledProductionServicesForRepo,
   findPreviewEnvironment,
-  findProductionServicesForRepo,
   getEnvironmentServiceStatuses,
   groupServicesByProject,
   hasExistingDeployment,
@@ -177,7 +177,7 @@ async function handlePush(rawBody: string) {
 }
 
 type ProductionService = Awaited<
-  ReturnType<typeof findProductionServicesForRepo>
+  ReturnType<typeof findPreviewEnabledProductionServicesForRepo>
 >[number];
 
 async function handlePullRequest(rawBody: string) {
@@ -214,7 +214,7 @@ async function handlePullRequest(rawBody: string) {
     });
   }
 
-  const productionServices = await findProductionServicesForRepo(
+  const productionServices = await findPreviewEnabledProductionServicesForRepo(
     repository.clone_url,
   );
 

@@ -81,7 +81,9 @@ export async function hasExistingDeployment(
   return existing !== undefined;
 }
 
-export async function findProductionServicesForRepo(webhookRepoUrl: string) {
+export async function findPreviewEnabledProductionServicesForRepo(
+  webhookRepoUrl: string,
+) {
   const normalizedWebhookUrl = normalizeGitHubUrl(webhookRepoUrl);
 
   const services = await db
