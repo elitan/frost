@@ -105,7 +105,7 @@ else
   timer "Build tools already installed"
 fi
 
-if ! command -v zfs &> /dev/null || ! command -v zpool &> /dev/null; then
+if [ "${FROST_SKIP_ZFS:-}" != "1" ] && { ! command -v zfs &> /dev/null || ! command -v zpool &> /dev/null; }; then
   timer "Installing zfsutils-linux..."
   apt-get -o DPkg::Lock::Timeout=600 update -qq
   apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends zfsutils-linux > /dev/null || true

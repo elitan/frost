@@ -2067,21 +2067,21 @@ async function finalizeLiveDeployment(
   shutdownTimeout: number,
 ): Promise<void> {
   try {
-    await stopServiceActivator(serviceId);
-  } catch (err) {
-    await logPostSwitchWarning(
-      deploymentId,
-      "Failed to stop standby activator",
-      err,
-    );
-  }
-
-  try {
     await updateRollbackEligible(serviceId);
   } catch (err) {
     await logPostSwitchWarning(
       deploymentId,
       "Failed to update rollback eligibility",
+      err,
+    );
+  }
+
+  try {
+    await stopServiceActivator(serviceId);
+  } catch (err) {
+    await logPostSwitchWarning(
+      deploymentId,
+      "Failed to stop standby activator",
       err,
     );
   }

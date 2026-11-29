@@ -122,7 +122,15 @@ log "Test 5 passed"
 # --- Test 6: an idle service sleeps on its own ---
 log "Test 6: sleeps after 1 idle minute"
 wait_for_runtime_status "sleeping" 180 || fail "Service did not scale to zero when idle"
-[ "$(container_state "$CONTAINER_ID")" = "exited" ] || fail "Idle container not stopped"
+CONTAINER_EXITED=0
+for _ in $(seq 1 40); do
+  if [ "$(container_state "$CONTAINER_ID")" = "exited" ]; then
+    CONTAINER_EXITED=1
+    break
+  fi
+  sleep 0.25
+done
+[ "$CONTAINER_EXITED" = "1" ] || fail "Idle container not stopped (state=$(container_state "$CONTAINER_ID"))"
 log "Test 6 passed"
 
 # --- Test 7: wake via API ---

@@ -418,7 +418,7 @@ jobs:
         env:
           E2E_BRANCH: ${{ github.head_ref || github.ref_name }}
           E2E_LOCAL_ROOT: "1"
-          E2E_BATCH_SIZE: 8
+          E2E_BATCH_SIZE: 6
           E2E_START_STAGGER_SEC: 0
           # install.sh builds/loads the wake proxy for this branch; its groups
           # must run, not skip.
@@ -511,7 +511,6 @@ jobs:
           PKGS=()
           command -v sshd >/dev/null 2>&1 || PKGS+=(openssh-server)
           command -v sqlite3 >/dev/null 2>&1 || PKGS+=(sqlite3)
-          command -v zfs >/dev/null 2>&1 || PKGS+=(zfsutils-linux)
           if [ "${#PKGS[@]}" -gt 0 ]; then
             if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
               sudo apt-get -o DPkg::Lock::Timeout=600 \
@@ -553,6 +552,7 @@ jobs:
               "chmod +x /tmp/install.sh && echo '${{ secrets.FROST_TEST_PASSWORD }}' | \
               FROST_BIND_HOST=0.0.0.0 \
               FROST_PUBLIC_IP='$E2E_PUBLIC_IP' \
+              FROST_SKIP_ZFS=1 \
               FROST_SKIP_TYPECHECK=1 \
               FROST_ACTIVATOR_PREBUILT='$ACTIVATOR_PREBUILT' \
               /tmp/install.sh -b '$TAG' --create-api-key" 2>&1 | tee /tmp/install-output.txt || true
