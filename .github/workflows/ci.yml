@@ -286,72 +286,63 @@ jobs:
           key: activator-v1-${{ matrix.arch }}-${{ hashFiles('apps/activator/**') }}
           save-always: true
 
-      - name: Prepare runner and ZFS pool
+      - name: Prepare runner and install Frost
+        id: install
         run: |
           mkdir -p /tmp/ci-cache
           sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service >/dev/null 2>&1 || true
 
-          # Run Docker config/restart + cached activator load + IP lookup in parallel with ZFS apt install
-          (
-            DOCKER_POOLS='[{"base":"10.0.0.0/8","size":24},{"base":"172.17.0.0/12","size":24},{"base":"192.168.0.0/16","size":24}]'
-            if [ ! -f /etc/docker/daemon.json ] || ! grep -q "default-address-pools" /etc/docker/daemon.json; then
-              if [ -f /etc/docker/daemon.json ]; then
-                sudo jq --argjson pools "$DOCKER_POOLS" '. + {"default-address-pools": $pools}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
-                sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
-              else
-                echo "{\"default-address-pools\": $DOCKER_POOLS}" | jq '.' | sudo tee /etc/docker/daemon.json >/dev/null
-              fi
-              sudo systemctl restart docker
-            fi
-            if [ -f /tmp/ci-cache/activator.tar ]; then
-              sudo docker load -q -i /tmp/ci-cache/activator.tar
-            fi
-          ) &
-          DOCKER_PID=$!
-
-          (
-            curl -4 -fsSL --connect-timeout 3 --max-time 5 https://api.ipify.org \
-              || curl -4 -fsSL --connect-timeout 3 --max-time 5 https://checkip.amazonaws.com
-          ) > /tmp/ci-public-ip &
-          IP_PID=$!
-
+          # Restore cached Caddy binary before install.sh so caddyserver.com download is skipped
           if [ -f /tmp/ci-cache/caddy ]; then
             sudo install -m 755 /tmp/ci-cache/caddy /usr/bin/caddy
           fi
 
-          if [ -f /tmp/ci-cache/activator.tar ]; then
-            echo "ACTIVATOR_PREBUILT=1" >> "$GITHUB_ENV"
-          else
-            echo "ACTIVATOR_PREBUILT=0" >> "$GITHUB_ENV"
-          fi
-
-          # Fast Ubuntu-only apt update + zfsutils-linux + loopback pool before install.sh
-          # (install.sh auto-detects the single ZFS pool, avoiding a second apt run and frost restart)
-          if ! command -v zfs >/dev/null 2>&1 || ! command -v zpool >/dev/null 2>&1; then
-            if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-              sudo apt-get -o DPkg::Lock::Timeout=600 \
-                -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
-                -o Dir::Etc::sourceparts="-" \
-                -o APT::Get::List-Cleanup="0" \
-                update -qq
+          # Configure Docker address pools once (so install.sh skips restarting Docker),
+          # load cached activator, and start pulling E2E base images in the background.
+          DOCKER_POOLS='[{"base":"10.0.0.0/8","size":24},{"base":"172.17.0.0/12","size":24},{"base":"192.168.0.0/16","size":24}]'
+          if [ ! -f /etc/docker/daemon.json ] || ! grep -q "default-address-pools" /etc/docker/daemon.json; then
+            if [ -f /etc/docker/daemon.json ]; then
+              sudo jq --argjson pools "$DOCKER_POOLS" '. + {"default-address-pools": $pools}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+              sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
             else
-              sudo apt-get -o DPkg::Lock::Timeout=600 update -qq
+              echo "{\"default-address-pools\": $DOCKER_POOLS}" | jq '.' | sudo tee /etc/docker/daemon.json >/dev/null
             fi
-            sudo NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive \
-              apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends zfsutils-linux >/dev/null
+            sudo systemctl restart docker
           fi
-          sudo modprobe zfs
-          sudo truncate -s 8G /var/lib/frost-zfs-loopback.img
-          sudo zpool create -f frostpool /var/lib/frost-zfs-loopback.img
 
-          wait "$DOCKER_PID"
-          wait "$IP_PID"
-          echo "E2E_PUBLIC_IP=$(cat /tmp/ci-public-ip)" >> "$GITHUB_ENV"
+          ACTIVATOR_PREBUILT=0
+          if [ -f /tmp/ci-cache/activator.tar ]; then
+            sudo docker load -q -i /tmp/ci-cache/activator.tar
+            ACTIVATOR_PREBUILT=1
+          fi
 
-      - name: Install Frost
-        id: install
-        run: |
-          BRANCH="${{ github.head_ref || github.ref_name }}"
+          # Fetch public IP once (with short timeouts)
+          PUBLIC_IP=$(curl -4 -fsSL --connect-timeout 3 --max-time 5 https://api.ipify.org \
+            || curl -4 -fsSL --connect-timeout 3 --max-time 5 https://checkip.amazonaws.com)
+          echo "E2E_PUBLIC_IP=$PUBLIC_IP" >> "$GITHUB_ENV"
+
+          # Overlap ZFS install + loopback pool creation WITH install.sh's bun install & Next.js build.
+          # ZFS finishes (~12s) well before install.sh reaches detect_single_zfs_pool (~30s).
+          (
+            set -euo pipefail
+            if ! command -v zfs >/dev/null 2>&1 || ! command -v zpool >/dev/null 2>&1; then
+              if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+                sudo apt-get -o DPkg::Lock::Timeout=600 \
+                  -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
+                  -o Dir::Etc::sourceparts="-" \
+                  -o APT::Get::List-Cleanup="0" \
+                  update -qq
+              else
+                sudo apt-get -o DPkg::Lock::Timeout=600 update -qq
+              fi
+              sudo NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive \
+                apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends zfsutils-linux >/dev/null
+            fi
+            sudo modprobe zfs
+            sudo truncate -s 8G /var/lib/frost-zfs-loopback.img
+            sudo zpool create -f frostpool /var/lib/frost-zfs-loopback.img
+          ) &
+          ZFS_PID=$!
 
           # Overlap E2E base-image pulls with install.sh's CPU-bound Next.js build
           PREPULL_PIDS=()
@@ -366,9 +357,11 @@ jobs:
             PREPULL_PIDS+=($!)
           done
 
+          BRANCH="${{ github.head_ref || github.ref_name }}"
           sudo \
             FROST_BIND_HOST=0.0.0.0 \
-            FROST_PUBLIC_IP="$E2E_PUBLIC_IP" \
+            FROST_PUBLIC_IP="$PUBLIC_IP" \
+            FROST_SKIP_ZFS=1 \
             FROST_SKIP_TYPECHECK=1 \
             FROST_SCALE_TO_ZERO_MINUTE_MS=6000 \
             FROST_SCALE_TO_ZERO_INTERVAL_MS=1000 \
@@ -382,6 +375,24 @@ jobs:
           fi
           echo "::add-mask::$API_KEY"
           echo "api_key=$API_KEY" >> "$GITHUB_OUTPUT"
+
+          # Ensure background ZFS setup succeeded; if install.sh ran detect_single_zfs_pool
+          # before zpool finished, configure ZFS in .env and restart Frost once.
+          wait "$ZFS_PID"
+          if ! sudo grep -q '^FROST_POSTGRES_ZFS_POOL=frostpool$' /opt/frost/.env; then
+            sudo bash -c '
+              set -euo pipefail
+              mkdir -p /opt/frost/data/postgres/zfs
+              zfs list -H frostpool/frost/databases >/dev/null 2>&1 || zfs create -p frostpool/frost/databases
+              sed -i "/^FROST_POSTGRES_ZFS_/d" /opt/frost/.env
+              {
+                echo "FROST_POSTGRES_ZFS_POOL=frostpool"
+                echo "FROST_POSTGRES_ZFS_DATASET_BASE=frost/databases"
+                echo "FROST_POSTGRES_ZFS_MOUNT_BASE=/opt/frost/data/postgres/zfs"
+              } >> /opt/frost/.env
+              systemctl restart frost
+            '
+          fi
 
           # Populate caches on miss & ensure runner user can read them for post-job cache save
           if [ ! -f /tmp/ci-cache/caddy ] && [ -x /usr/bin/caddy ]; then
@@ -545,6 +556,23 @@ jobs:
 
           scp ./install.sh root@${{ steps.server.outputs.ip }}:/tmp/install.sh
 
+          # Pre-pull smoke-test images in the background while Frost builds
+          DOCKER_POOLS='[{"base":"10.0.0.0/8","size":24},{"base":"172.17.0.0/12","size":24},{"base":"192.168.0.0/16","size":24}]'
+          if [ ! -f /etc/docker/daemon.json ] || ! grep -q "default-address-pools" /etc/docker/daemon.json; then
+            if [ -f /etc/docker/daemon.json ]; then
+              sudo jq --argjson pools "$DOCKER_POOLS" '. + {"default-address-pools": $pools}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+              sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+            else
+              echo "{\"default-address-pools\": $DOCKER_POOLS}" | jq '.' | sudo tee /etc/docker/daemon.json >/dev/null
+            fi
+            sudo systemctl restart docker
+          fi
+          PREPULL_PIDS=()
+          for img in nginx:alpine httpd:alpine; do
+            (sudo docker pull -q "$img" >/dev/null 2>&1 || true) &
+            PREPULL_PIDS+=($!)
+          done
+
           API_KEY=""
           for attempt in 1 2 3 4; do
             echo "Install attempt $attempt/4"
@@ -586,6 +614,10 @@ jobs:
             sudo docker save frost-activator:source -o /tmp/ci-cache/activator.tar
           fi
           sudo chown -R "$(id -u):$(id -g)" /tmp/ci-cache
+
+          for pid in "${PREPULL_PIDS[@]}"; do
+            wait "$pid" || true
+          done
 
           echo "::add-mask::$API_KEY"
           echo "api_key=$API_KEY" >> $GITHUB_OUTPUT

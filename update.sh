@@ -308,20 +308,23 @@ detect_zfs_pool() {
 }
 
 ensure_zfs_branching_setup() {
+  local env_file="$FROST_DIR/.env"
+  local skip_zfs
+  skip_zfs="${FROST_SKIP_ZFS:-$(get_env_value "$env_file" "FROST_SKIP_ZFS")}"
+
   local zfs_cmd
   local zpool_cmd
   zfs_cmd=$(resolve_command_path "zfs" || true)
   zpool_cmd=$(resolve_command_path "zpool" || true)
 
-  if [ -z "$zfs_cmd" ] || [ -z "$zpool_cmd" ]; then
+  if [ "$skip_zfs" != "1" ] && { [ -z "$zfs_cmd" ] || [ -z "$zpool_cmd" ]; }; then
     log "Installing zfsutils-linux..."
     apt-get -o DPkg::Lock::Timeout=600 update -qq || true
-    apt-get -o DPkg::Lock::Timeout=600 install -y -qq zfsutils-linux > /dev/null || true
+    apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends zfsutils-linux > /dev/null || true
     zfs_cmd=$(resolve_command_path "zfs" || true)
     zpool_cmd=$(resolve_command_path "zpool" || true)
   fi
 
-  local env_file="$FROST_DIR/.env"
   local detected_pool
   local pool
   local dataset_base
@@ -672,6 +675,13 @@ restore_git_backup() {
 rebuild_restored_git_version() {
   log "Restoring dependencies for previous version..."
   bun install --frozen-lockfile 2>&1 || return 1
+
+  if [ -d "$BACKUP_DIR/next" ]; then
+    log "Restoring previous build output..."
+    rm -rf "$FROST_DIR/apps/app/.next"
+    mv "$BACKUP_DIR/next" "$FROST_DIR/apps/app/.next"
+    return 0
+  fi
 
   log "Rebuilding previous version..."
   local skip_tc
@@ -1084,6 +1094,9 @@ if [ "$GIT_MODE" = true ]; then
     mkdir -p "$BACKUP_DIR"
     echo "$LOCAL" > "$BACKUP_DIR/commit"
     git symbolic-ref -q --short HEAD > "$BACKUP_DIR/branch" 2>/dev/null || true
+    if [ -d "$FROST_DIR/apps/app/.next" ]; then
+      mv "$FROST_DIR/apps/app/.next" "$BACKUP_DIR/next"
+    fi
     CODE_BACKED_UP=true
   fi
 
