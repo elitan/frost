@@ -1,4 +1,6 @@
 import { basename, dirname, resolve } from "node:path";
+import { ORPCError } from "@orpc/server";
+import { isDemoMode, isLocalRepoUrl } from "@/lib/demo-mode";
 import type { FrostConfig } from "@/lib/frost-config";
 import { parseFrostConfig } from "@/lib/frost-config";
 import {
@@ -239,7 +241,12 @@ export const github = {
       return results;
     }
 
-    if (repoUrl.startsWith("./") || repoUrl.startsWith("/")) {
+    if (isLocalRepoUrl(repoUrl)) {
+      if (isDemoMode() || process.env.NODE_ENV === "production") {
+        throw new ORPCError("BAD_REQUEST", {
+          message: "Local repository scanning is not allowed",
+        });
+      }
       const basePath = repoUrl.startsWith("./")
         ? resolve(getDataDir(), "..", repoUrl)
         : repoUrl;

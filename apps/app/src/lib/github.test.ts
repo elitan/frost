@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  buildManifest,
   decryptGitHubSecret,
   deriveServiceName,
   encryptGitHubSecret,
@@ -7,9 +11,11 @@ import {
   findFrostFiles,
   type GitHubTreeEntry,
   isManifestStateValid,
+  isValidInstallationId,
   normalizeGitHubUrl,
   parseDockerfilePort,
   parseOwnerRepoFromUrl,
+  readLocalFile,
 } from "./github";
 
 function entry(path: string, type: "blob" | "tree" = "blob"): GitHubTreeEntry {
@@ -273,5 +279,32 @@ describe("findFrostFiles", () => {
   test("returns empty array when no frost files", () => {
     const tree = [entry("Dockerfile"), entry("README.md")];
     expect(findFrostFiles(tree)).toEqual([]);
+  });
+});
+
+describe("GitHub security helpers", () => {
+  test("isValidInstallationId allows digits only", () => {
+    expect(isValidInstallationId("123456")).toBe(true);
+    expect(isValidInstallationId("")).toBe(false);
+    expect(isValidInstallationId("123/../../app")).toBe(false);
+    expect(isValidInstallationId("123?foo=bar")).toBe(false);
+  });
+
+  test("buildManifest creates private app by default", () => {
+    const manifest = buildManifest("frost.example.com") as { public: boolean };
+    expect(manifest.public).toBe(false);
+  });
+
+  test("readLocalFile rejects traversal outside basePath", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "frost-gh-read-"));
+    try {
+      writeFileSync(join(dir, "Dockerfile"), "FROM alpine\n");
+      expect(await readLocalFile(dir, "Dockerfile")).toBe("FROM alpine\n");
+      await expect(readLocalFile(dir, "../etc/passwd")).rejects.toThrow(
+        /outside the repository/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

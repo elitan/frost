@@ -119,6 +119,7 @@ export function runMigrations(options?: MigrationOptions): MigrationResult {
   }
 
   const sqlite = new Database(dbPath);
+  sqlite.exec("PRAGMA busy_timeout = 30000");
   sqlite.exec("PRAGMA journal_mode = WAL");
   sqlite.exec("PRAGMA foreign_keys = ON");
 
@@ -254,23 +255,38 @@ function runMigrationsWithDb(
     const filePath = join(schemaDir, file);
     const sql = readFileSync(filePath, "utf-8");
     const needsForeignKeysOff = sql.includes("PRAGMA foreign_keys = OFF");
+    const managesOwnTransaction = /^\s*BEGIN\b/im.test(sql);
 
     if (needsForeignKeysOff) {
+      sqlite.exec("PRAGMA foreign_keys = OFF");
       try {
-        sqlite.exec(sql);
-        sqlite
-          .prepare("INSERT INTO _migrations (name, applied_at) VALUES (?, ?)")
-          .run(file, Date.now());
+        if (managesOwnTransaction) {
+          sqlite.exec(sql);
+          sqlite
+            .prepare("INSERT INTO _migrations (name, applied_at) VALUES (?, ?)")
+            .run(file, Date.now());
+        } else {
+          sqlite.exec("BEGIN EXCLUSIVE");
+          sqlite.exec(sql);
+          sqlite
+            .prepare("INSERT INTO _migrations (name, applied_at) VALUES (?, ?)")
+            .run(file, Date.now());
+          sqlite.exec("COMMIT");
+        }
         console.log(`[migrate] Applied: ${file}`);
         appliedCount++;
       } catch (err) {
-        try {
-          sqlite.exec("ROLLBACK");
-        } catch (rollbackError) {
-          console.error("[migrate] Rollback failed:", rollbackError);
+        if (sqlite.inTransaction) {
+          try {
+            sqlite.exec("ROLLBACK");
+          } catch (rollbackError) {
+            console.error("[migrate] Rollback failed:", rollbackError);
+          }
         }
         console.error(`[migrate] Failed to apply ${file}:`, err);
         throw err;
+      } finally {
+        sqlite.exec("PRAGMA foreign_keys = ON");
       }
       continue;
     }

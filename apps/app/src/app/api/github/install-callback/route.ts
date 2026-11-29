@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { getSetting } from "@/lib/auth";
 import { getDemoModeBlockedMessage, isDemoMode } from "@/lib/demo-mode";
-import { fetchInstallationInfo, saveInstallation } from "@/lib/github";
+import {
+  consumeInstallState,
+  fetchInstallationInfo,
+  isValidInstallationId,
+  saveInstallation,
+} from "@/lib/github";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -21,6 +26,18 @@ export async function GET(request: Request) {
   if (!installationId) {
     return NextResponse.redirect(
       new URL("/settings/github?error=missing_installation_id", baseUrl),
+    );
+  }
+
+  if (!isValidInstallationId(installationId)) {
+    return NextResponse.redirect(
+      new URL("/settings/github?error=invalid_installation_id", baseUrl),
+    );
+  }
+
+  if (!(await consumeInstallState(url.searchParams.get("state")))) {
+    return NextResponse.redirect(
+      new URL("/settings/github?error=invalid_state", baseUrl),
     );
   }
 

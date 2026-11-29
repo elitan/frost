@@ -3,6 +3,7 @@ import { getSetting } from "@/lib/auth";
 import { getDemoModeBlockedMessage, isDemoMode } from "@/lib/demo-mode";
 import {
   consumeManifestState,
+  createInstallState,
   exchangeCodeForCredentials,
   saveGitHubAppCredentials,
 } from "@/lib/github";
@@ -47,7 +48,8 @@ export async function GET(request: Request) {
       clientSecret: data.client_secret,
     });
 
-    const installUrl = `https://github.com/apps/${data.slug}/installations/new`;
+    const installState = await createInstallState();
+    const installUrl = `https://github.com/apps/${encodeURIComponent(data.slug)}/installations/new?state=${encodeURIComponent(installState)}`;
     return NextResponse.redirect(installUrl);
   } catch (err: any) {
     console.error("GitHub callback error:", err);

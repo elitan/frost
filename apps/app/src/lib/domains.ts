@@ -1,6 +1,7 @@
 import { promises as dns } from "node:dns";
 import { getSetting } from "./auth";
 import { acmeIssuer, type DnsConfig, dnsAcmeIssuer } from "./caddy";
+import { decryptVersionedSecret } from "./crypto";
 import { db } from "./db";
 import {
   isValidDomainName,
@@ -547,7 +548,7 @@ export async function computeDesiredCaddyConfig(): Promise<DesiredCaddyConfig> {
 
   const wildcardDomain = await getSetting("wildcard_domain");
   const dnsProvider = await getSetting("dns_provider");
-  const dnsApiToken = await getSetting("dns_api_token");
+  const dnsApiToken = decryptVersionedSecret(await getSetting("dns_api_token"));
 
   if (!email) {
     return { config: null, serviceDomains: 0, staging };

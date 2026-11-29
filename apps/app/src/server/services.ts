@@ -33,8 +33,10 @@ import { getTemplate, resolveTemplateServices } from "@/lib/templates";
 import { buildVolumeName, getVolumeSize } from "@/lib/volumes";
 import {
   assertDemoDeployRateLimit,
+  assertDemoRepoUrlAllowed,
   assertDemoResourceLimits,
   assertDemoServiceCreateAllowed,
+  assertDemoWriteAllowed,
 } from "./demo-guards";
 import { os } from "./orpc";
 
@@ -119,6 +121,7 @@ export const services = {
     }
 
     await assertDemoServiceCreateAllowed(input.environmentId);
+    assertDemoRepoUrlAllowed(input.repoUrl);
     assertDemoResourceLimits({
       cpuLimit: input.cpuLimit,
       memoryLimit: input.memoryLimit,
@@ -246,6 +249,7 @@ export const services = {
     }
     assertUserService(service);
 
+    assertDemoRepoUrlAllowed(input.repoUrl);
     assertDemoResourceLimits({
       cpuLimit: input.cpuLimit,
       memoryLimit: input.memoryLimit,
@@ -530,6 +534,8 @@ export const services = {
   }),
 
   addPublicPort: os.services.addPublicPort.handler(async ({ input }) => {
+    assertDemoWriteAllowed("public TCP ports");
+
     const service = await db
       .selectFrom("services")
       .select(["id", "serviceType"])
@@ -559,6 +565,8 @@ export const services = {
   }),
 
   removePublicPort: os.services.removePublicPort.handler(async ({ input }) => {
+    assertDemoWriteAllowed("public TCP ports");
+
     const service = await db
       .selectFrom("services")
       .select(["id", "serviceType"])
@@ -606,6 +614,14 @@ export const services = {
       input.environmentId,
       input.services.length,
     );
+    assertDemoRepoUrlAllowed(input.repoUrl);
+    for (const svc of input.services) {
+      assertDemoResourceLimits({
+        cpuLimit: svc.cpuLimit,
+        memoryLimit: svc.memoryLimit,
+        replicaCount: 1,
+      });
+    }
 
     const existingServices = await db
       .selectFrom("services")
@@ -644,12 +660,6 @@ export const services = {
     const errors: { name: string; error: string }[] = [];
 
     for (const svc of input.services) {
-      assertDemoResourceLimits({
-        cpuLimit: svc.cpuLimit,
-        memoryLimit: svc.memoryLimit,
-        replicaCount: 1,
-      });
-
       const uniqueName = generateUniqueName(svc.name, usedNames);
       const hostname = slugifyWithFallback(uniqueName, "service");
       const uniqueHostname = generateUniqueName(hostname, usedHostnames);

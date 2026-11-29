@@ -8,6 +8,7 @@ import {
   getDatabaseTargetReservedPorts,
   isPortConflictError,
   parseContainerStates,
+  parseDanglingImagePruneOutput,
   parsePublishedHostPorts,
   resolveBuildPaths,
 } from "./docker";
@@ -204,5 +205,29 @@ describe("parseContainerStates", function describeParseContainerStates() {
   test("ignores malformed lines and empty output", function testMalformed() {
     expect(parseContainerStates("").size).toBe(0);
     expect(parseContainerStates("only-an-id\n\tno-id\n").size).toBe(0);
+  });
+});
+
+describe("parseDanglingImagePruneOutput", function describePruneDangling() {
+  test("counts deleted layers and parses reclaimed space", function testParse() {
+    const output = [
+      "Deleted Images:",
+      "deleted: sha256:111111",
+      "deleted: sha256:222222",
+      "deleted: sha256:333333",
+      "",
+      "Total reclaimed space: 12.5MB",
+    ].join("\n");
+
+    expect(parseDanglingImagePruneOutput(output)).toEqual({
+      count: 3,
+      bytes: Math.round(12.5 * 1024 * 1024),
+    });
+  });
+
+  test("returns zero on empty output", function testEmpty() {
+    expect(
+      parseDanglingImagePruneOutput("Total reclaimed space: 0B\n"),
+    ).toEqual({ count: 0, bytes: 0 });
   });
 });

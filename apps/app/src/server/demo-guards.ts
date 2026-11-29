@@ -2,17 +2,12 @@ import { ORPCError } from "@orpc/server";
 import { db } from "@/lib/db";
 import {
   DEMO_MODE_LIMITS,
+  type DemoResourceLimitInput,
   getDemoModeBlockedMessage,
-  isDemoCpuLimitAllowed,
-  isDemoMemoryLimitAllowed,
+  getDemoResourceLimitError,
   isDemoMode,
+  isLocalRepoUrl,
 } from "@/lib/demo-mode";
-
-interface DemoResourceInput {
-  cpuLimit?: number | null;
-  memoryLimit?: string | null;
-  replicaCount?: number | null;
-}
 
 function throwDemoError(message: string): never {
   throw new ORPCError("BAD_REQUEST", { message });
@@ -21,6 +16,15 @@ function throwDemoError(message: string): never {
 export function assertDemoWriteAllowed(target: string): void {
   if (!isDemoMode()) return;
   throwDemoError(getDemoModeBlockedMessage(target));
+}
+
+export function assertDemoRepoUrlAllowed(
+  repoUrl: string | null | undefined,
+): void {
+  if (!isDemoMode() || !repoUrl) return;
+  if (isLocalRepoUrl(repoUrl)) {
+    throwDemoError(getDemoModeBlockedMessage("local repository paths"));
+  }
 }
 
 export async function assertDemoProjectCreateAllowed(): Promise<void> {
@@ -78,27 +82,10 @@ export async function assertDemoServiceCreateAllowed(
   }
 }
 
-export function assertDemoResourceLimits(input: DemoResourceInput): void {
-  if (!isDemoMode()) return;
-
-  if (
-    input.replicaCount !== null &&
-    input.replicaCount !== undefined &&
-    input.replicaCount > DEMO_MODE_LIMITS.maxReplicaCount
-  ) {
-    throwDemoError(
-      `demo limit reached: max ${DEMO_MODE_LIMITS.maxReplicaCount} replica`,
-    );
-  }
-
-  if (!isDemoCpuLimitAllowed(input.cpuLimit)) {
-    throwDemoError(
-      `demo limit reached: max cpu limit ${DEMO_MODE_LIMITS.maxCpuLimit}`,
-    );
-  }
-
-  if (!isDemoMemoryLimitAllowed(input.memoryLimit)) {
-    throwDemoError("demo limit reached: max memory limit 2g");
+export function assertDemoResourceLimits(input: DemoResourceLimitInput): void {
+  const error = getDemoResourceLimitError(input);
+  if (error) {
+    throwDemoError(error);
   }
 }
 

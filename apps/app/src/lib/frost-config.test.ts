@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { FrostConfig } from "./frost-config";
-import { mergeConfigWithService, parseFrostConfig } from "./frost-config";
+import {
+  loadFrostConfig,
+  mergeConfigWithService,
+  parseFrostConfig,
+} from "./frost-config";
 
 describe("parseFrostConfig", () => {
   test("parses minimal config", () => {
@@ -274,5 +281,19 @@ describe("scale_to_zero_minutes", () => {
     expect(
       mergeConfigWithService(service, { deploy: {} }).scaleToZeroMinutes,
     ).toBe(30);
+  });
+});
+
+describe("loadFrostConfig path safety", () => {
+  test("rejects frostFilePath escaping repo root", () => {
+    const dir = mkdtempSync(join(tmpdir(), "frost-config-path-"));
+    try {
+      writeFileSync(join(dir, "frost.yaml"), "port: 3000\n");
+      const result = loadFrostConfig(dir, "../etc/passwd");
+      expect(result.found).toBe(true);
+      expect(result.error).toContain("outside the repository");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

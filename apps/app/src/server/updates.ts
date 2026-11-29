@@ -99,6 +99,7 @@ export const updates = {
   }),
 
   clearResult: os.updates.clearResult.handler(async () => {
+    assertDemoWriteAllowed("update changes");
     await clearPersistedUpdateResult();
     return { success: true };
   }),

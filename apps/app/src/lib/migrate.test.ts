@@ -219,6 +219,41 @@ describe("runMigrations", () => {
     expect(migrations[0].name).toBe("001-init.sql");
   });
 
+  test("rolls back failed PRAGMA foreign_keys = OFF migration and restores foreign_keys", () => {
+    writeFileSync(
+      join(TEST_SCHEMA_DIR, "001-init.sql"),
+      "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+    );
+    writeFileSync(
+      join(TEST_SCHEMA_DIR, "002-fk-off-bad.sql"),
+      [
+        "PRAGMA foreign_keys = OFF;",
+        "CREATE TABLE partial_table (id INTEGER PRIMARY KEY);",
+        "THIS IS INVALID SQL;",
+        "PRAGMA foreign_keys = ON;",
+      ].join("\n"),
+    );
+
+    expect(() => {
+      runMigrations({ dbPath: TEST_DB, schemaDir: TEST_SCHEMA_DIR });
+    }).toThrow();
+
+    const db = new Database(TEST_DB);
+    const partial = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'partial_table'",
+      )
+      .get();
+    const migrations = db
+      .prepare("SELECT name FROM _migrations")
+      .all() as Array<{ name: string }>;
+    db.close();
+
+    expect(partial).toBeNull();
+    expect(migrations).toHaveLength(1);
+    expect(migrations[0].name).toBe("001-init.sql");
+  });
+
   test("migrations are applied in sorted order", () => {
     writeFileSync(
       join(TEST_SCHEMA_DIR, "003-third.sql"),

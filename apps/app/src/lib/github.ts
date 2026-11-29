@@ -5,11 +5,12 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { getSetting, setSetting } from "./auth";
-import { decrypt, encrypt } from "./crypto";
+import { decryptVersionedSecret, encryptVersionedSecret } from "./crypto";
 import { db } from "./db";
 import { newGithubInstallationId } from "./id";
+import { assertPathInside } from "./path-safety";
 
 const GITHUB_API = "https://api.github.com";
 
@@ -44,24 +45,12 @@ export interface GitHubAppCredentials {
   installationId: string | null;
 }
 
-const ENCRYPTED_SECRET_PREFIX = "enc:v1:";
-
 export function encryptGitHubSecret(value: string): string {
-  if (!value) return value;
-  return `${ENCRYPTED_SECRET_PREFIX}${encrypt(value)}`;
+  return encryptVersionedSecret(value);
 }
 
 export function decryptGitHubSecret(value: string | null): string | null {
-  if (!value) return value;
-  if (!value.startsWith(ENCRYPTED_SECRET_PREFIX)) {
-    return value;
-  }
-  try {
-    return decrypt(value.slice(ENCRYPTED_SECRET_PREFIX.length));
-  } catch (err) {
-    console.error("Failed to decrypt GitHub App secret:", err);
-    return null;
-  }
+  return decryptVersionedSecret(value);
 }
 
 export async function getGitHubAppCredentials(): Promise<GitHubAppCredentials | null> {
@@ -225,10 +214,18 @@ export async function clearGitHubAppCredentials(): Promise<void> {
   await db.deleteFrom("githubInstallations").execute();
 }
 
+export function isValidInstallationId(installationId: string): boolean {
+  return /^\d+$/.test(installationId);
+}
+
 export async function fetchInstallationInfo(installationId: string): Promise<{
   accountLogin: string;
   accountType: "User" | "Organization";
 }> {
+  if (!isValidInstallationId(installationId)) {
+    throw new Error("Invalid installation ID");
+  }
+
   const creds = await getGitHubAppCredentials();
   if (!creds) {
     throw new Error("GitHub App not configured");
@@ -236,13 +233,16 @@ export async function fetchInstallationInfo(installationId: string): Promise<{
 
   const jwt = createJWT(creds.appId, creds.privateKey);
 
-  const res = await fetch(`${GITHUB_API}/app/installations/${installationId}`, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${jwt}`,
-      "X-GitHub-Api-Version": "2022-11-28",
+  const res = await fetch(
+    `${GITHUB_API}/app/installations/${encodeURIComponent(installationId)}`,
+    {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${jwt}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
     },
-  });
+  );
 
   if (!res.ok) {
     const error = await res.text();
@@ -486,6 +486,29 @@ export async function consumeManifestState(
   return valid;
 }
 
+const INSTALL_STATE_KEY = "github_install_state";
+
+export async function createInstallState(): Promise<string> {
+  const now = Date.now();
+  const state = randomBytes(24).toString("base64url");
+  await setSetting(
+    INSTALL_STATE_KEY,
+    JSON.stringify({ state, expiresAt: now + MANIFEST_STATE_TTL_MS }),
+  );
+  return state;
+}
+
+export async function consumeInstallState(
+  provided: string | null,
+): Promise<boolean> {
+  const storedRaw = await getSetting(INSTALL_STATE_KEY);
+  const valid = isManifestStateValid(storedRaw, provided);
+  if (valid) {
+    await setSetting(INSTALL_STATE_KEY, "");
+  }
+  return valid;
+}
+
 export function buildManifest(domain: string): object {
   const baseUrl = `https://${domain}`;
   const randomId = Math.random().toString(36).substring(2, 10);
@@ -499,7 +522,7 @@ export function buildManifest(domain: string): object {
     redirect_url: `${baseUrl}/api/github/callback`,
     callback_urls: [`${baseUrl}/api/github/callback`],
     setup_url: `${baseUrl}/api/github/install-callback`,
-    public: true,
+    public: false,
     default_permissions: {
       contents: "read",
       metadata: "read",
@@ -519,13 +542,16 @@ export async function exchangeCodeForCredentials(code: string): Promise<{
   client_id: string;
   client_secret: string;
 }> {
-  const res = await fetch(`${GITHUB_API}/app-manifests/${code}/conversions`, {
-    method: "POST",
-    headers: {
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
+  const res = await fetch(
+    `${GITHUB_API}/app-manifests/${encodeURIComponent(code)}/conversions`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
     },
-  });
+  );
 
   if (!res.ok) {
     const error = await res.text();
@@ -855,7 +881,9 @@ export async function readLocalFile(
   basePath: string,
   filePath: string,
 ): Promise<string> {
-  const fullPath = join(basePath, filePath);
+  const root = resolve(basePath);
+  const fullPath = resolve(root, filePath);
+  assertPathInside(root, fullPath, "File path", filePath);
   return readFile(fullPath, "utf-8");
 }
 

@@ -99,25 +99,30 @@ export async function fetchLatestRelease(): Promise<GitHubRelease | null> {
 }
 
 async function fetchSchemaFiles(ref: string): Promise<GitHubContent[] | null> {
-  try {
-    const res = await fetch(
-      `${GITHUB_API}/repos/${REPO_OWNER}/${REPO_NAME}/contents/schema?ref=${ref}`,
-      {
-        headers: {
-          Accept: "application/vnd.github.v3+json",
-          "User-Agent": "Frost-Updater",
+  const paths = ["apps/app/schema", "schema"];
+  for (const schemaPath of paths) {
+    try {
+      const res = await fetch(
+        `${GITHUB_API}/repos/${REPO_OWNER}/${REPO_NAME}/contents/${schemaPath}?ref=${encodeURIComponent(ref)}`,
+        {
+          headers: {
+            Accept: "application/vnd.github.v3+json",
+            "User-Agent": "Frost-Updater",
+          },
         },
-      },
-    );
+      );
 
-    if (!res.ok) {
+      if (res.ok) {
+        return (await res.json()) as GitHubContent[];
+      }
+      if (res.status !== 404) {
+        return null;
+      }
+    } catch {
       return null;
     }
-
-    return (await res.json()) as GitHubContent[];
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export async function detectMigrations(

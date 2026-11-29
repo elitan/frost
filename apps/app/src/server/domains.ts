@@ -281,6 +281,7 @@ export const domains = {
   }),
 
   verifyDns: os.domains.verifyDns.handler(async ({ input }) => {
+    assertDemoWriteAllowed("domain changes");
     const domain = await getDomain(input.id);
     if (!domain) {
       throw new ORPCError("NOT_FOUND", { message: "Domain not found" });
@@ -304,6 +305,7 @@ export const domains = {
   }),
 
   verifySsl: os.domains.verifySsl.handler(async ({ input }) => {
+    assertDemoWriteAllowed("domain changes");
     const domain = await getDomain(input.id);
     if (!domain) {
       throw new ORPCError("NOT_FOUND", { message: "Domain not found" });

@@ -69,6 +69,16 @@ describe("verifyWebhookSignature", () => {
       false,
     );
   });
+
+  test("returns false instead of throwing on non-ASCII signature with matching char length", () => {
+    const payload = '{"test": true}';
+    const expectedLen =
+      `sha256=${createHmac("sha256", secret).update(payload).digest("hex")}`
+        .length;
+    const signature = "é".repeat(expectedLen);
+
+    expect(verifyWebhookSignature(payload, signature, secret)).toBe(false);
+  });
 });
 
 describe("buildPRCommentBody", () => {

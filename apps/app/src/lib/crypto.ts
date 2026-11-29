@@ -32,5 +32,27 @@ export function decrypt(data: string): string {
   const encrypted = buf.subarray(28);
   const decipher = createDecipheriv("aes-256-gcm", getEncryptionKey(), iv);
   decipher.setAuthTag(tag);
-  return decipher.update(encrypted) + decipher.final("utf8");
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString(
+    "utf8",
+  );
+}
+
+const ENCRYPTED_SECRET_PREFIX = "enc:v1:";
+
+export function encryptVersionedSecret(value: string): string {
+  if (!value) return value;
+  return `${ENCRYPTED_SECRET_PREFIX}${encrypt(value)}`;
+}
+
+export function decryptVersionedSecret(value: string | null): string | null {
+  if (!value) return value;
+  if (!value.startsWith(ENCRYPTED_SECRET_PREFIX)) {
+    return value;
+  }
+  try {
+    return decrypt(value.slice(ENCRYPTED_SECRET_PREFIX.length));
+  } catch (err) {
+    console.error("Failed to decrypt secret:", err);
+    return null;
+  }
 }

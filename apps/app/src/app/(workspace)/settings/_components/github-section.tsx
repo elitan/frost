@@ -185,7 +185,7 @@ export function GitHubSection() {
               repositories to enable deployments.
             </p>
             <a
-              href={`https://github.com/apps/${status.appSlug}/installations/new`}
+              href="/api/github/install"
               className="mt-3 inline-block text-sm underline hover:text-blue-200"
             >
               Install on repositories →
@@ -230,7 +230,7 @@ export function GitHubSection() {
               )}
             </div>
             <a
-              href={`https://github.com/apps/${status.appSlug}/installations/new`}
+              href="/api/github/install"
               className="inline-flex items-center gap-1.5 text-sm text-blue-400 hover:text-blue-300"
               target="_blank"
               rel="noopener noreferrer"

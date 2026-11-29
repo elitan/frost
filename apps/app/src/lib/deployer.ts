@@ -10,6 +10,11 @@ import { buildContainerCommandOptions } from "./container-command";
 import { decrypt } from "./crypto";
 import { db } from "./db";
 import type { Environments, Projects, Registries, Services } from "./db-types";
+import {
+  getDemoModeBlockedMessage,
+  getDemoResourceLimitError,
+  isDemoMode,
+} from "./demo-mode";
 import { stopDeploymentContainers } from "./deployment-runtime";
 import {
   type DeploymentTransitionFields,
@@ -346,6 +351,14 @@ function createLogChunkAppender(deploymentId: string): {
   return { append, flush };
 }
 
+function redactGitCredentials(text: string, token?: string | null): string {
+  let redacted = text;
+  if (token) {
+    redacted = redacted.split(token).join("[REDACTED]");
+  }
+  return redacted.replace(/(x-access-token:)[^@\s]+(@)/gi, "$1[REDACTED]$2");
+}
+
 async function getEffectiveServiceFromRepoConfig(
   deploymentId: string,
   service: Selectable<Services>,
@@ -363,6 +376,26 @@ async function getEffectiveServiceFromRepoConfig(
 
   if (frostConfigResult.config) {
     await appendLog(deploymentId, `Using ${frostConfigResult.filename}\n`);
+    const merged = mergeConfigWithService(service, frostConfigResult.config);
+    if (isDemoMode()) {
+      const demoLimitError = getDemoResourceLimitError({
+        cpuLimit: merged.cpuLimit,
+        memoryLimit: merged.memoryLimit,
+        replicaCount: merged.replicaCount,
+      });
+      if (demoLimitError) {
+        throw new Error(`frost.yaml: ${demoLimitError}`);
+      }
+      if (
+        frostConfigResult.config.public_ports &&
+        frostConfigResult.config.public_ports.length > 0 &&
+        !isPreview
+      ) {
+        throw new Error(
+          `frost.yaml: ${getDemoModeBlockedMessage("public TCP ports")}`,
+        );
+      }
+    }
     if (frostConfigResult.config.public_ports && !isPreview) {
       await syncServicePublicPortsFromConfig(
         service.id,
@@ -373,7 +406,7 @@ async function getEffectiveServiceFromRepoConfig(
         })),
       );
     }
-    return mergeConfigWithService(service, frostConfigResult.config);
+    return merged;
   }
 
   return service;
@@ -395,10 +428,11 @@ async function getEffectiveServiceForRollback(
   }
 
   let cloneUrl = service.repoUrl;
+  let cloneToken: string | null = null;
   if (isGitHubRepo(service.repoUrl) && (await hasGitHubApp())) {
     try {
-      const token = await generateInstallationToken(service.repoUrl);
-      cloneUrl = injectTokenIntoUrl(service.repoUrl, token);
+      cloneToken = await generateInstallationToken(service.repoUrl);
+      cloneUrl = injectTokenIntoUrl(service.repoUrl, cloneToken);
     } catch (err: any) {
       await appendLog(
         deploymentId,
@@ -427,8 +461,11 @@ async function getEffectiveServiceForRollback(
       throw new Error(
         cloneResult.timedOut
           ? "git clone timed out"
-          : cloneResult.error ||
-              `git clone exited with code ${cloneResult.code}`,
+          : redactGitCredentials(
+              cloneResult.error ||
+                `git clone exited with code ${cloneResult.code}`,
+              cloneToken,
+            ),
       );
     }
     if (cloneUrl !== service.repoUrl) {
@@ -1509,10 +1546,11 @@ async function runServiceDeployment(
       }
 
       let cloneUrl = service.repoUrl;
+      let cloneToken: string | null = null;
       if (isGitHubRepo(service.repoUrl) && (await hasGitHubApp())) {
         try {
-          const token = await generateInstallationToken(service.repoUrl);
-          cloneUrl = injectTokenIntoUrl(service.repoUrl, token);
+          cloneToken = await generateInstallationToken(service.repoUrl);
+          cloneUrl = injectTokenIntoUrl(service.repoUrl, cloneToken);
           await appendLog(
             deploymentId,
             "Using GitHub App for authentication\n",
@@ -1547,13 +1585,15 @@ async function runServiceDeployment(
           env: GIT_ENV,
           timeoutMs: getRemainingTimeoutMs(),
           onData(chunk) {
-            cloneLogAppender.append(chunk);
+            cloneLogAppender.append(redactGitCredentials(chunk, cloneToken));
           },
         });
         cloneResult = {
-          output: result.output,
+          output: redactGitCredentials(result.output, cloneToken),
           code: result.code,
-          error: result.error,
+          error: result.error
+            ? redactGitCredentials(result.error, cloneToken)
+            : undefined,
         };
       } finally {
         await cloneLogAppender.flush();

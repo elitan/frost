@@ -1,15 +1,15 @@
 import { NextResponse } from "next/server";
+import { isDemoMode } from "@/lib/demo-mode";
+import { getSessionCookieOptions } from "@/lib/session-cookie";
 
-export async function POST() {
+export async function POST(request: Request) {
   const response = NextResponse.json({ success: true });
 
-  response.cookies.set("frost_session", "", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-    maxAge: 0,
-    path: "/",
-  });
+  response.cookies.set(
+    "frost_session",
+    "",
+    getSessionCookieOptions(request, isDemoMode(), 0),
+  );
 
   return response;
 }
