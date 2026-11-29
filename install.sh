@@ -181,7 +181,7 @@ if ! caddy_cloudflare_version_ok; then
     echo "Failed to download Caddy ${CADDY_VERSION}"
     exit 1
   fi
-  chmod +x "$CADDY_TMP"
+  chmod 755 "$CADDY_TMP"
   if ! caddy_cloudflare_version_ok "$CADDY_TMP"; then
     rm -f "$CADDY_TMP"
     echo "Downloaded Caddy binary does not include dns.providers.cloudflare >= ${CADDY_CLOUDFLARE_MIN_VERSION}"
@@ -202,7 +202,7 @@ if [ ! -f "$CADDY_UNIT" ]; then
   # the Caddyfile on first boot. No ExecReload: `caddy reload` needs a config
   # file, and reloading the Caddyfile would wipe Frost's routes.
   groupadd --system caddy 2>/dev/null || true
-  useradd --system --gid caddy --create-home --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy 2>/dev/null || true
+  useradd --system --no-log-init --gid caddy --create-home --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy 2>/dev/null || true
 
   cat > "$CADDY_UNIT" << 'CADDY_SERVICE'
 [Unit]
@@ -227,6 +227,7 @@ WantedBy=multi-user.target
 CADDY_SERVICE
 
   mkdir -p /etc/caddy
+  timer "Enabling Caddy service..."
   systemctl daemon-reload
   systemctl enable caddy
 elif grep -q '^ExecStart=/usr/bin/caddy run --environ --config /etc/caddy/Caddyfile$' "$CADDY_UNIT"; then

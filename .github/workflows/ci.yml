@@ -119,6 +119,7 @@ jobs:
           src/lib/docker.integration.test.ts
           src/lib/deployer.integration.test.ts
           src/lib/service-public-ports.integration.test.ts
+          src/lib/wildcard-switch.integration.test.ts
           src/lib/database-runtime.integration.test.ts
           src/lib/postgres-import.integration.test.ts
           src/lib/postgres-backup-s3.integration.test.ts
@@ -151,13 +152,13 @@ jobs:
         include:
           - name: docker
             images: "nginx:alpine node:20-alpine"
-            files: "src/lib/cleanup.integration.test.ts src/lib/docker.integration.test.ts src/lib/deployer.integration.test.ts src/lib/service-public-ports.integration.test.ts"
+            files: "src/lib/cleanup.integration.test.ts src/lib/docker.integration.test.ts src/lib/deployer.integration.test.ts"
           - name: postgres
             images: "postgres:17 postgres:17-alpine"
             files: "src/lib/database-runtime.integration.test.ts src/lib/postgres-import.integration.test.ts"
-          - name: backup
-            images: "dxflrs/garage:v2.3.0 postgres:17-alpine"
-            files: "src/lib/postgres-backup-s3.integration.test.ts src/lib/postgres-backup-runner.integration.test.ts src/lib/database-target-proxy.integration.test.ts"
+          - name: services
+            images: "dxflrs/garage:v2.3.0 postgres:17-alpine caddy:2.10.2-alpine nginx:alpine"
+            files: "src/lib/service-public-ports.integration.test.ts src/lib/wildcard-switch.integration.test.ts src/lib/postgres-backup-s3.integration.test.ts src/lib/postgres-backup-runner.integration.test.ts src/lib/database-target-proxy.integration.test.ts"
     name: test-integration (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v5
@@ -320,7 +321,7 @@ jobs:
         id: caddy-cache
         with:
           path: /tmp/ci-cache/caddy
-          key: caddy-v2.10.2-cloudflare-${{ matrix.arch }}
+          key: caddy-v2.10.2-cloudflare-v0.2.4-${{ matrix.arch }}
 
       - uses: actions/cache@v4
         id: activator-cache
@@ -394,7 +395,7 @@ jobs:
 
           # Populate caches on miss & ensure runner user can read them for post-job cache save
           if [ ! -f /tmp/ci-cache/caddy ] && [ -x /usr/bin/caddy ]; then
-            cp /usr/bin/caddy /tmp/ci-cache/caddy
+            sudo cp /usr/bin/caddy /tmp/ci-cache/caddy
           fi
           if [ ! -f /tmp/ci-cache/activator.tar ] && sudo docker image inspect frost-activator:source >/dev/null 2>&1; then
             sudo docker save frost-activator:source -o /tmp/ci-cache/activator.tar
@@ -473,7 +474,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: /tmp/ci-cache/caddy
-          key: caddy-v2.10.2-cloudflare-${{ matrix.arch }}
+          key: caddy-v2.10.2-cloudflare-v0.2.4-${{ matrix.arch }}
 
       - uses: actions/cache@v4
         with:
@@ -587,7 +588,7 @@ jobs:
           fi
 
           if [ ! -f /tmp/ci-cache/caddy ] && [ -x /usr/bin/caddy ]; then
-            cp /usr/bin/caddy /tmp/ci-cache/caddy
+            sudo cp /usr/bin/caddy /tmp/ci-cache/caddy
           fi
           if [ ! -f /tmp/ci-cache/activator.tar ] && sudo docker image inspect frost-activator:source >/dev/null 2>&1; then
             sudo docker save frost-activator:source -o /tmp/ci-cache/activator.tar
