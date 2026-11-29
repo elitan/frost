@@ -226,7 +226,7 @@ echo "waiting dns propagation"
 wait_for_dns "$DEMO_DOMAIN" "$SERVER_IP"
 wait_for_dns "$wildcard_probe" "$SERVER_IP"
 
-ip_base_url="http://$SERVER_IP:3000"
+ip_base_url="https://$SERVER_IP"
 domain_base_url="https://$DEMO_DOMAIN"
 
 echo "enabling ssl"

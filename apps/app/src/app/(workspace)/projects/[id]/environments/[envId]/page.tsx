@@ -7,7 +7,6 @@ import { ResourceGridSkeleton } from "@/components/skeletons";
 import { Card, CardContent } from "@/components/ui/card";
 import { useDatabases } from "@/hooks/use-databases";
 import { useObjectStorages } from "@/hooks/use-object-storages";
-import { api } from "@/lib/api";
 import { orpc } from "@/lib/orpc-client";
 import { getPreferredDomain } from "@/lib/service-url";
 import { useCreateServiceModal } from "../../../../_components/create-service-modal-provider";
@@ -35,12 +34,7 @@ export default function EnvironmentDetailPage() {
     useDatabases(projectId);
   const { data: objectStorages = [], isLoading: isObjectStoragesLoading } =
     useObjectStorages(projectId);
-  const { data: settings } = useQuery({
-    queryKey: ["settings"],
-    queryFn: function fetchSettings() {
-      return api.settings.get();
-    },
-  });
+  const { data: settings } = useQuery(orpc.settings.get.queryOptions());
 
   const services = useMemo(
     function getServices() {

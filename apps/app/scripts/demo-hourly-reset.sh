@@ -66,6 +66,11 @@ function db_exec() {
   DB_PATH="$DB_PATH" SQL="$sql" bun -e 'import { Database } from "bun:sqlite"; const db = new Database(process.env.DB_PATH!); db.exec(process.env.SQL!); db.close();'
 }
 
+function cleanup_temp_api_keys() {
+  db_exec "DELETE FROM api_keys WHERE name LIKE 'demo-reset-%';" 2>/dev/null || true
+}
+trap cleanup_temp_api_keys EXIT
+
 function set_admin_password_hash() {
   local password="$1"
   DB_PATH="$DB_PATH" PASSWORD="$password" bun -e 'import { Database } from "bun:sqlite"; import { randomBytes, scryptSync } from "node:crypto"; const password = process.env.PASSWORD; if (!password) process.exit(1); const salt = randomBytes(16).toString("hex"); const derived = scryptSync(password, salt, 64).toString("hex"); const hash = `${salt}:${derived}`; const db = new Database(process.env.DB_PATH!); db.run("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", ["admin_password_hash", hash]); db.close();'
@@ -134,7 +139,7 @@ echo "clearing sensitive tables"
 db_exec "
 DELETE FROM registries;
 DELETE FROM github_installations;
-DELETE FROM api_keys;
+DELETE FROM api_keys WHERE name NOT LIKE 'system:%';
 DELETE FROM metrics;
 DELETE FROM settings
 WHERE key NOT IN (
@@ -197,6 +202,6 @@ if [ "$running" != "true" ]; then
   exit 1
 fi
 
-db_exec "DELETE FROM api_keys;"
+db_exec "DELETE FROM api_keys WHERE name LIKE 'demo-reset-%';"
 
 echo "reset complete: $(date -Is)"

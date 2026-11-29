@@ -80,8 +80,8 @@ interface DatabaseBranchPanelProps {
   onSaveSettings: (input: {
     name?: string;
     hostname?: string;
-    memoryLimit?: string;
-    cpuLimit?: number;
+    memoryLimit?: string | null;
+    cpuLimit?: number | null;
     ttlValue?: number | null;
     ttlUnit?: "hours" | "days" | null;
     scaleToZeroMinutes?: number | null;
@@ -201,6 +201,7 @@ export function DatabaseBranchPanel({
   const { logs, isConnected, error } = useDatabaseTargetLogs({
     databaseId,
     targetId: branch?.id ?? "",
+    enabled: isOpen && activeTab === "logs" && Boolean(branch?.id),
   });
   const { data: connection } = useDatabaseTargetConnection(
     databaseId,
@@ -345,10 +346,8 @@ export function DatabaseBranchPanel({
   const cpuLimitChanged = hasRuntime && nextCpuLimit !== runtime.cpuLimit;
   const memoryLimitChanged =
     hasRuntime && nextMemoryLimit !== runtime.memoryLimit;
-  const canSaveCpuLimit =
-    hasRuntime && nextCpuLimit !== null && cpuLimitChanged;
-  const canSaveMemoryLimit =
-    hasRuntime && nextMemoryLimit !== null && memoryLimitChanged;
+  const canSaveCpuLimit = hasRuntime && cpuLimitChanged;
+  const canSaveMemoryLimit = hasRuntime && memoryLimitChanged;
   const nextTtlValue =
     draftTtlValue.trim().length > 0 ? Number(draftTtlValue.trim()) : null;
   const isValidTtlValue =
@@ -435,16 +434,20 @@ export function DatabaseBranchPanel({
     input: {
       name?: string;
       hostname?: string;
-      memoryLimit?: string;
-      cpuLimit?: number;
+      memoryLimit?: string | null;
+      cpuLimit?: number | null;
       ttlValue?: number | null;
       ttlUnit?: "hours" | "days" | null;
       scaleToZeroMinutes?: number | null;
     },
     successMessage: string,
   ) {
-    await onSaveSettings(input);
-    toast.success(successMessage);
+    try {
+      await onSaveSettings(input);
+      toast.success(successMessage);
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Failed to save settings"));
+    }
   }
 
   async function handleSaveBranchName() {
@@ -463,15 +466,19 @@ export function DatabaseBranchPanel({
 
   async function handleSaveCpuLimit() {
     await saveSettingsWithToast(
-      { cpuLimit: nextCpuLimit ?? undefined },
-      `${runtimeUnitCapitalized} CPU limit saved`,
+      { cpuLimit: nextCpuLimit },
+      nextCpuLimit === null
+        ? `${runtimeUnitCapitalized} CPU limit cleared`
+        : `${runtimeUnitCapitalized} CPU limit saved`,
     );
   }
 
   async function handleSaveMemoryLimit() {
     await saveSettingsWithToast(
-      { memoryLimit: nextMemoryLimit ?? undefined },
-      `${runtimeUnitCapitalized} memory limit saved`,
+      { memoryLimit: nextMemoryLimit },
+      nextMemoryLimit === null
+        ? `${runtimeUnitCapitalized} memory limit cleared`
+        : `${runtimeUnitCapitalized} memory limit saved`,
     );
   }
 

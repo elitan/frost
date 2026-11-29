@@ -49,11 +49,9 @@ if [ ! -f "$reset_script_local" ]; then
   exit 1
 fi
 
-tmp_env="$(mktemp)"
 tmp_service="$(mktemp)"
 tmp_timer="$(mktemp)"
-
-printf 'DEMO_ENV=demo\nDEMO_DOMAIN=%s\nDEMO_EMAIL=%s\nDEMO_PASSWORD=%s\n' "$DEMO_DOMAIN" "$DEMO_EMAIL" "$DEMO_PASSWORD" > "$tmp_env"
+trap 'rm -f "$tmp_service" "$tmp_timer"' EXIT
 
 cat > "$tmp_service" <<'SERVICE'
 [Unit]
@@ -82,15 +80,16 @@ WantedBy=timers.target
 TIMER
 
 scp -o StrictHostKeyChecking=no "$reset_script_local" "$SSH_TARGET:/tmp/demo-hourly-reset.sh"
-scp -o StrictHostKeyChecking=no "$tmp_env" "$SSH_TARGET:/tmp/frost-demo.env"
 scp -o StrictHostKeyChecking=no "$tmp_service" "$SSH_TARGET:/tmp/frost-demo-reset.service"
 scp -o StrictHostKeyChecking=no "$tmp_timer" "$SSH_TARGET:/tmp/frost-demo-reset.timer"
+
+printf 'DEMO_ENV=demo\nDEMO_DOMAIN=%s\nDEMO_EMAIL=%s\nDEMO_PASSWORD=%s\n' "$DEMO_DOMAIN" "$DEMO_EMAIL" "$DEMO_PASSWORD" \
+  | ssh -o StrictHostKeyChecking=no "$SSH_TARGET" "install -m 600 /dev/stdin /etc/frost-demo.env"
 
 ssh -o StrictHostKeyChecking=no "$SSH_TARGET" "
 set -e
 mkdir -p /opt/frost/scripts
 install -m 755 /tmp/demo-hourly-reset.sh /opt/frost/scripts/demo-hourly-reset.sh
-install -m 600 /tmp/frost-demo.env /etc/frost-demo.env
 install -m 644 /tmp/frost-demo-reset.service /etc/systemd/system/frost-demo-reset.service
 install -m 644 /tmp/frost-demo-reset.timer /etc/systemd/system/frost-demo-reset.timer
 if grep -q '^FROST_DEMO_MODE=' /opt/frost/.env; then
@@ -100,7 +99,7 @@ else
 fi
 sed -i '/^DEMO_PASSWORD=/d' /opt/frost/.env
 grep '^DEMO_PASSWORD=' /etc/frost-demo.env >> /opt/frost/.env
-rm -f /tmp/demo-hourly-reset.sh /tmp/frost-demo.env /tmp/frost-demo-reset.service /tmp/frost-demo-reset.timer
+rm -f /tmp/demo-hourly-reset.sh /tmp/frost-demo-reset.service /tmp/frost-demo-reset.timer
 systemctl daemon-reload
 systemctl restart frost
 systemctl enable --now frost-demo-reset.timer
@@ -112,7 +111,5 @@ for _ in \$(seq 1 60); do
 done
 systemctl start frost-demo-reset.service
 "
-
-rm -f "$tmp_env" "$tmp_service" "$tmp_timer"
 
 echo "installed_timer_server_ip=$SERVER_IP"

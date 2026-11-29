@@ -7,7 +7,6 @@ import { toast } from "sonner";
 import { ServiceRuntimeIndicator } from "@/components/service-runtime-indicator";
 import { Button } from "@/components/ui/button";
 import { useDeployService, useService } from "@/hooks/use-services";
-import { api } from "@/lib/api";
 import { orpc } from "@/lib/orpc-client";
 import { FALLBACK_ICON, getServiceIcon } from "@/lib/service-logo";
 import { getPreferredDomain } from "@/lib/service-url";
@@ -18,7 +17,7 @@ import {
 import { SidebarDeployments } from "./sidebar-deployments";
 import { SidebarLogs } from "./sidebar-logs";
 import { SidebarOverview } from "./sidebar-overview";
-import { SidebarSettings } from "./sidebar-settings";
+import { type SettingsTab, SidebarSettings } from "./sidebar-settings";
 
 interface ServiceSidebarProps {
   projectId: string;
@@ -26,6 +25,7 @@ interface ServiceSidebarProps {
   onClose: () => void;
   onOpenDeploymentPage?: (deploymentId: string) => void;
   initialTab?: CoreSidebarTab;
+  initialSettingsTab?: SettingsTab;
 }
 
 export function ServiceSidebar({
@@ -34,6 +34,7 @@ export function ServiceSidebar({
   onClose,
   onOpenDeploymentPage,
   initialTab,
+  initialSettingsTab,
 }: ServiceSidebarProps) {
   const [activeTab, setActiveTab] = useState<CoreSidebarTab>(
     initialTab ?? "overview",
@@ -47,12 +48,7 @@ export function ServiceSidebar({
     }),
     enabled: Boolean(service),
   });
-  const { data: settings } = useQuery({
-    queryKey: ["settings"],
-    queryFn: function fetchSettings() {
-      return api.settings.get();
-    },
-  });
+  const { data: settings } = useQuery(orpc.settings.get.queryOptions());
   const deployService = useDeployService(
     service?.id ?? "",
     service?.environmentId ?? "",
@@ -158,7 +154,13 @@ export function ServiceSidebar({
             />
           ),
           logs: <SidebarLogs service={service} />,
-          settings: <SidebarSettings service={service} projectId={projectId} />,
+          settings: (
+            <SidebarSettings
+              service={service}
+              projectId={projectId}
+              initialTab={initialSettingsTab}
+            />
+          ),
         }}
       />
     )

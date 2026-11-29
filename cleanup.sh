@@ -1,7 +1,8 @@
 #!/bin/bash
 
 FROST_DIR="/opt/frost"
-CLEANUP_LOG="$FROST_DIR/data/.cleanup-log"
+DATA_DIR="$FROST_DIR/data"
+CLEANUP_LOG="$DATA_DIR/.cleanup-log"
 
 log() {
   echo "$(date -Iseconds) $1" >> "$CLEANUP_LOG"
@@ -13,7 +14,10 @@ if [ ! -f "$FROST_DIR/.env" ]; then
 fi
 
 source "$FROST_DIR/.env"
-CLEANUP_KEY_FILE="${FROST_CLEANUP_API_KEY_FILE:-$FROST_DIR/data/.cleanup-api-key}"
+DATA_DIR="${FROST_DATA_DIR:-$FROST_DIR/data}"
+CLEANUP_LOG="$DATA_DIR/.cleanup-log"
+CLEANUP_KEY_FILE="${FROST_CLEANUP_API_KEY_FILE:-$DATA_DIR/.cleanup-api-key}"
+FROST_PORT="${PORT:-3000}"
 
 log "Starting cleanup job"
 
@@ -28,7 +32,7 @@ if [ -z "$FROST_API_KEY" ]; then
   exit 1
 fi
 
-SETTINGS_RESPONSE=$(curl -s http://localhost:3000/api/cleanup \
+SETTINGS_RESPONSE=$(curl -s --max-time 30 "http://localhost:${FROST_PORT}/api/cleanup" \
   -H "x-frost-token: $FROST_API_KEY" \
   -w "\n%{http_code}")
 
@@ -45,7 +49,7 @@ if ! echo "$SETTINGS_BODY" | grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true'; 
   exit 0
 fi
 
-RESPONSE=$(curl -s -X POST http://localhost:3000/api/cleanup/run \
+RESPONSE=$(curl -s --max-time 30 -X POST "http://localhost:${FROST_PORT}/api/cleanup/run" \
   -H "x-frost-token: $FROST_API_KEY" \
   -w "\n%{http_code}")
 

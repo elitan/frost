@@ -16,6 +16,7 @@ interface UseServiceOptions {
 export function useService(id: string, options?: UseServiceOptions) {
   return useQuery({
     ...orpc.services.get.queryOptions({ input: { serviceId: id } }),
+    enabled: Boolean(id),
     refetchInterval: options?.refetchInterval ?? false,
   });
 }

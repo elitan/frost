@@ -21,10 +21,14 @@ export default function CleanupPage() {
           title="Docker Cleanup"
           description="Automatically remove old images, containers, and networks."
         >
-          <div className="flex items-center gap-2 text-neutral-400">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading...
-          </div>
+          {error ? (
+            <p className="text-sm text-red-400">{error}</p>
+          ) : (
+            <div className="flex items-center gap-2 text-neutral-400">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading...
+            </div>
+          )}
         </SettingCard>
       </div>
     );

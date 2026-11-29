@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { useProject } from "@/hooks/use-projects";
 import { useDeployService, useUpdateService } from "@/hooks/use-services";
 import type { EnvVar, Service } from "@/lib/api";
-import { api } from "@/lib/api";
 import { orpc } from "@/lib/orpc-client";
 import { DomainsSection } from "../services/[serviceId]/_components/domains-section";
 import { BuildConfigCard } from "../services/[serviceId]/settings/_components/build-config-card";
@@ -34,9 +33,25 @@ import { VolumesCard } from "../services/[serviceId]/settings/_components/volume
 interface SidebarSettingsProps {
   service: Service;
   projectId: string;
+  initialTab?: SettingsTab;
 }
 
-type SettingsTab = "general" | "variables" | "domains" | "volumes" | "runtime";
+export type SettingsTab =
+  | "general"
+  | "variables"
+  | "domains"
+  | "volumes"
+  | "runtime";
+
+export function isSettingsTab(value: string): value is SettingsTab {
+  return (
+    value === "general" ||
+    value === "variables" ||
+    value === "domains" ||
+    value === "volumes" ||
+    value === "runtime"
+  );
+}
 
 function parseEnvVars(json: string | null): EnvVar[] {
   return json ? JSON.parse(json) : [];
@@ -169,7 +184,17 @@ function VariablesTab({
         duration: 10000,
         action: {
           label: "Redeploy",
-          onClick: () => deployMutation.mutateAsync(),
+          onClick: async () => {
+            try {
+              await deployMutation.mutateAsync();
+            } catch (err) {
+              toast.error(
+                err instanceof Error
+                  ? err.message
+                  : "Failed to trigger redeploy",
+              );
+            }
+          },
         },
       });
     } catch {
@@ -285,16 +310,12 @@ function VariablesTab({
 }
 
 function DomainsTab({ service }: { service: Service }) {
-  const [serverIp, setServerIp] = useState<string | null>(null);
-  const [wildcardConfigured, setWildcardConfigured] = useState(false);
-
-  useEffect(() => {
-    api.settings.get().then((s) => setServerIp(s.serverIp));
-    fetch("/api/settings/wildcard")
-      .then((res) => res.json())
-      .then((data) => setWildcardConfigured(data.configured))
-      .catch(() => {});
-  }, []);
+  const { data: settings } = useQuery(orpc.settings.get.queryOptions());
+  const { data: wildcard } = useQuery(
+    orpc.settings.wildcard.get.queryOptions(),
+  );
+  const serverIp = settings?.serverIp ?? null;
+  const wildcardConfigured = wildcard?.configured ?? false;
 
   return (
     <DomainsSection
@@ -314,8 +335,23 @@ const NAV_ITEMS: { id: SettingsTab; label: string }[] = [
   { id: "runtime", label: "Runtime" },
 ];
 
-export function SidebarSettings({ service, projectId }: SidebarSettingsProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+export function SidebarSettings({
+  service,
+  projectId,
+  initialTab,
+}: SidebarSettingsProps) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(
+    initialTab ?? "general",
+  );
+
+  useEffect(
+    function syncInitialTab() {
+      if (initialTab) {
+        setActiveTab(initialTab);
+      }
+    },
+    [initialTab],
+  );
 
   return (
     <div className="flex flex-col gap-4 md:flex-row md:gap-6">

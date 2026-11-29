@@ -932,8 +932,6 @@ CADDY_VERSION="v2.10.2"
 
 if ! caddy list-modules 2>/dev/null | grep -q "dns.providers.cloudflare"; then
   log "Downloading Caddy ${CADDY_VERSION} with DNS modules..."
-  systemctl stop caddy 2>/dev/null || true
-  rm -f /usr/bin/caddy
 
   ARCH=$(uname -m)
   case $ARCH in
@@ -945,8 +943,16 @@ if ! caddy list-modules 2>/dev/null | grep -q "dns.providers.cloudflare"; then
       ;;
   esac
 
-  curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=${CADDY_ARCH}&p=github.com/caddy-dns/cloudflare&version=${CADDY_VERSION}" -o /usr/bin/caddy
-  chmod +x /usr/bin/caddy
+  CADDY_TMP=$(mktemp /tmp/caddy.XXXXXX)
+  if ! curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=${CADDY_ARCH}&p=github.com/caddy-dns/cloudflare&version=${CADDY_VERSION}" -o "$CADDY_TMP"; then
+    rm -f "$CADDY_TMP"
+    FAIL_REASON="Failed to download Caddy ${CADDY_VERSION}"
+    exit 1
+  fi
+  chmod +x "$CADDY_TMP"
+
+  systemctl stop caddy 2>/dev/null || true
+  mv -f "$CADDY_TMP" /usr/bin/caddy
 
   systemctl start caddy 2>/dev/null || true
 fi

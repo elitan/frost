@@ -9,7 +9,6 @@ import { ServiceRuntimeIndicator } from "@/components/service-runtime-indicator"
 import { useDatabases } from "@/hooks/use-databases";
 import { useObjectStorages } from "@/hooks/use-object-storages";
 import type { Service } from "@/lib/api";
-import { api } from "@/lib/api";
 import {
   DATABASE_LOGO_FALLBACK,
   getDatabaseLogoUrl,
@@ -117,12 +116,7 @@ export function ProjectLeftMenu({
   const pathname = usePathname();
   const { data: databases = [] } = useDatabases(projectId);
   const { data: objectStorages = [] } = useObjectStorages(projectId);
-  const { data: settings } = useQuery({
-    queryKey: ["settings"],
-    queryFn: function fetchSettings() {
-      return api.settings.get();
-    },
-  });
+  const { data: settings } = useQuery(orpc.settings.get.queryOptions());
   const { data: environment, isPending: isEnvironmentPending } = useQuery({
     ...orpc.environments.get.queryOptions({ input: { envId: currentEnvId } }),
     enabled: currentEnvId.length > 0,

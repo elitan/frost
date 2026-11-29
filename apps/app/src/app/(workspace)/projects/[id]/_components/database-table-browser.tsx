@@ -24,6 +24,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -619,6 +620,7 @@ export function DatabaseTableBrowser({
   const [isUpdateDialogOpen, setIsUpdateDialogOpen] = useState(false);
   const [editRowCtid, setEditRowCtid] = useState<string | null>(null);
   const [editFields, setEditFields] = useState<TableFieldDraft[]>([]);
+  const [rowToDelete, setRowToDelete] = useState<DatabaseTableRow | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [isLoadingTables, setIsLoadingTables] = useState(false);
   const [isLoadingRows, setIsLoadingRows] = useState(false);
@@ -1321,18 +1323,17 @@ export function DatabaseTableBrowser({
     }
   }
 
-  async function handleDeleteRow(row: DatabaseTableRow) {
-    if (!selectedTable) {
+  async function handleConfirmDeleteRow() {
+    if (!selectedTable || !rowToDelete) {
       return;
     }
-    if (!window.confirm("Delete this row?")) {
-      return;
-    }
+    const row = rowToDelete;
     try {
       const tableIdentifier = getDatabaseTableIdentifier(selectedTable);
       await runSql(
         `delete from ${tableIdentifier} where ctid = '${escapeSqlString(row.ctid)}'::tid;`,
       );
+      setRowToDelete(null);
       toast.success("Row deleted");
       if (editRowCtid === row.ctid) {
         setIsUpdateDialogOpen(false);
@@ -1663,7 +1664,7 @@ export function DatabaseTableBrowser({
                                           className="h-7 w-7 text-red-300 hover:text-red-200"
                                           aria-label="Delete row"
                                           onClick={() => {
-                                            void handleDeleteRow(row);
+                                            setRowToDelete(row);
                                           }}
                                           disabled={isBusy}
                                         >
@@ -1988,6 +1989,23 @@ export function DatabaseTableBrowser({
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={rowToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRowToDelete(null);
+          }
+        }}
+        title="Delete row"
+        description="Are you sure you want to delete this row? This action cannot be undone."
+        confirmLabel="Delete"
+        variant="destructive"
+        loading={isBusy}
+        onConfirm={() => {
+          void handleConfirmDeleteRow();
+        }}
+      />
     </>
   );
 }

@@ -150,8 +150,16 @@ export function SidebarDeployments({
             size="sm"
             variant="outline"
             onClick={async () => {
-              await deployMutation.mutateAsync();
-              toast.success("Deployment started");
+              try {
+                await deployMutation.mutateAsync();
+                toast.success("Deployment started");
+              } catch (err) {
+                toast.error(
+                  err instanceof Error
+                    ? err.message
+                    : "Failed to start deployment",
+                );
+              }
             }}
             disabled={deployMutation.isPending}
           >
