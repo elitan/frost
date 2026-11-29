@@ -861,7 +861,7 @@ function DomainRow({
           <p className="text-sm text-neutral-400 mb-3">
             Configure your DNS provider with these records:
           </p>
-          <div className="rounded-md border border-neutral-700 overflow-hidden">
+          <div className="overflow-x-auto rounded-md border border-neutral-700">
             <table className="w-full text-sm">
               <thead className="bg-neutral-800/50">
                 <tr>

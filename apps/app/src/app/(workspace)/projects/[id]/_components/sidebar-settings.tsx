@@ -355,7 +355,7 @@ export function SidebarSettings({
 
   return (
     <div className="flex flex-col gap-4 md:flex-row md:gap-6">
-      <nav className="flex flex-wrap gap-1 md:sticky md:top-0 md:block md:w-32 md:shrink-0 md:space-y-0.5 md:self-start">
+      <nav className="flex gap-1 overflow-x-auto [scrollbar-width:none] md:sticky md:top-0 md:block md:overflow-visible md:w-32 md:shrink-0 md:space-y-0.5 md:self-start">
         {NAV_ITEMS.map((item) => (
           <button
             type="button"

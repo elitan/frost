@@ -37,7 +37,7 @@ export function ProjectGridSkeleton({ count = 6 }: { count?: number }) {
   return (
     <SkeletonStatus
       label="Loading projects"
-      className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+      className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
     >
       {Array.from({ length: count }, function renderCard(_, index) {
         // biome-ignore lint/suspicious/noArrayIndexKey: static placeholder list

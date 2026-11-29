@@ -106,8 +106,12 @@ export function EnvVarEditor({
     <div className="space-y-3">
       {value.length > 0 && (
         <div className="flex gap-2 text-xs text-muted-foreground font-medium">
-          <div className="flex-1">KEY</div>
-          <div className="flex-1">VALUE</div>
+          <div className="flex min-w-0 flex-1 gap-2">
+            <div className="flex-1">
+              KEY<span className="sm:hidden"> / VALUE</span>
+            </div>
+            <div className="hidden flex-1 sm:block">VALUE</div>
+          </div>
           <div className="w-12 text-center" title={BUILD_TOGGLE_TITLE}>
             BUILD
           </div>
@@ -123,27 +127,29 @@ export function EnvVarEditor({
           : `Variable ${index + 1} available during build`;
         return (
           <div key={id} className="space-y-1">
-            <div className="flex gap-2 group">
-              <Input
-                value={envVar.key}
-                onChange={(e) => handleChange(index, "key", e.target.value)}
-                onPaste={(e) => handlePaste(e, index)}
-                aria-label={`Variable ${index + 1} key`}
-                aria-invalid={isReserved || undefined}
-                className={`flex-1 font-mono text-sm ${isReserved ? "border-red-500" : ""}`}
-              />
-              <Input
-                value={envVar.value}
-                onChange={(e) => handleChange(index, "value", e.target.value)}
-                aria-label={
-                  envVar.key
-                    ? `Value for ${envVar.key}`
-                    : `Variable ${index + 1} value`
-                }
-                className="flex-1 font-mono text-sm"
-              />
+            <div className="flex items-start gap-2 group sm:items-center">
+              <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row">
+                <Input
+                  value={envVar.key}
+                  onChange={(e) => handleChange(index, "key", e.target.value)}
+                  onPaste={(e) => handlePaste(e, index)}
+                  aria-label={`Variable ${index + 1} key`}
+                  aria-invalid={isReserved || undefined}
+                  className={`flex-1 font-mono text-sm ${isReserved ? "border-red-500" : ""}`}
+                />
+                <Input
+                  value={envVar.value}
+                  onChange={(e) => handleChange(index, "value", e.target.value)}
+                  aria-label={
+                    envVar.key
+                      ? `Value for ${envVar.key}`
+                      : `Variable ${index + 1} value`
+                  }
+                  className="flex-1 font-mono text-sm"
+                />
+              </div>
               <label
-                className="flex w-12 shrink-0 items-center justify-center"
+                className="flex h-9 w-12 shrink-0 items-center justify-center"
                 title={isAutoBuildTime ? AUTO_BUILD_TITLE : BUILD_TOGGLE_TITLE}
               >
                 <input
@@ -161,7 +167,7 @@ export function EnvVarEditor({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="opacity-50 hover:opacity-100"
+                className="shrink-0 opacity-50 hover:opacity-100"
                 onClick={() => handleRemove(index)}
                 aria-label={
                   envVar.key

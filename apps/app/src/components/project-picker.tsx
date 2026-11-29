@@ -77,7 +77,7 @@ export function ProjectPicker({
         <button
           type="button"
           aria-label={`Switch project (current: ${currentProjectName})`}
-          className="inline-flex h-8 max-w-[180px] items-center gap-2 rounded-md border border-transparent px-2 text-sm font-medium text-neutral-100 outline-none transition-colors hover:border-neutral-800 hover:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-neutral-400 data-[state=open]:border-neutral-800 data-[state=open]:bg-neutral-900 sm:max-w-[220px]"
+          className="inline-flex h-8 min-w-0 max-w-[180px] items-center gap-2 rounded-md border border-transparent px-2 text-sm font-medium text-neutral-100 outline-none transition-colors hover:border-neutral-800 hover:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-neutral-400 data-[state=open]:border-neutral-800 data-[state=open]:bg-neutral-900 sm:max-w-[220px]"
         >
           <span
             aria-hidden="true"

@@ -30,7 +30,7 @@ export function ResourceGridSkeleton({ count = 3 }: { count?: number }) {
     <SkeletonStatus label="Loading resources" className="space-y-6">
       <section className="space-y-3">
         <SkeletonBlock className="h-3 w-16" />
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: count }, function renderCard(_, index) {
             // biome-ignore lint/suspicious/noArrayIndexKey: static placeholder list
             return <ResourceCardSkeleton key={index} index={index} />;

@@ -128,7 +128,7 @@ export function VolumesCard({ serviceId }: VolumesCardProps) {
     >
       <div className="space-y-4">
         {volumes.length > 0 && (
-          <div className="rounded border border-neutral-800">
+          <div className="overflow-x-auto rounded border border-neutral-800">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-neutral-800 text-left text-neutral-400">
@@ -143,7 +143,7 @@ export function VolumesCard({ serviceId }: VolumesCardProps) {
                     key={vol.path}
                     className="border-b border-neutral-800 last:border-0"
                   >
-                    <td className="px-3 py-2 font-mono text-neutral-200">
+                    <td className="break-all px-3 py-2 font-mono text-neutral-200">
                       {vol.path}
                     </td>
                     <td className="px-3 py-2 text-neutral-400">

@@ -131,20 +131,20 @@ export function ApiKeysSection() {
           )}
 
           {keys.length > 0 && (
-            <div className="overflow-hidden rounded-md border border-neutral-800">
+            <div className="overflow-x-auto rounded-md border border-neutral-800">
               <table className="w-full text-sm">
                 <thead className="border-b border-neutral-800 bg-neutral-900/50">
                   <tr>
                     <th className="px-4 py-2 text-left font-medium text-neutral-400">
                       Name
                     </th>
-                    <th className="px-4 py-2 text-left font-medium text-neutral-400">
+                    <th className="hidden px-4 py-2 text-left sm:table-cell font-medium text-neutral-400">
                       Key
                     </th>
                     <th className="px-4 py-2 text-left font-medium text-neutral-400">
                       Created
                     </th>
-                    <th className="px-4 py-2 text-left font-medium text-neutral-400">
+                    <th className="hidden px-4 py-2 text-left md:table-cell font-medium text-neutral-400">
                       Last used
                     </th>
                     <th className="px-4 py-2"></th>
@@ -153,16 +153,18 @@ export function ApiKeysSection() {
                 <tbody>
                   {keys.map((key) => (
                     <tr key={key.id} className="border-b border-neutral-800/50">
-                      <td className="px-4 py-3 text-white">{key.name}</td>
-                      <td className="px-4 py-3">
+                      <td className="max-w-[160px] truncate px-4 py-3 text-white">
+                        {key.name}
+                      </td>
+                      <td className="hidden px-4 py-3 sm:table-cell">
                         <code className="rounded bg-neutral-800 px-2 py-1 font-mono text-xs text-neutral-400">
                           {key.keyPrefix}...
                         </code>
                       </td>
-                      <td className="px-4 py-3 text-neutral-400">
+                      <td className="whitespace-nowrap px-4 py-3 text-neutral-400">
                         {formatDate(key.createdAt)}
                       </td>
-                      <td className="px-4 py-3 text-neutral-400">
+                      <td className="hidden whitespace-nowrap px-4 py-3 text-neutral-400 md:table-cell">
                         {formatDate(key.lastUsedAt)}
                       </td>
                       <td className="px-4 py-3 text-right">

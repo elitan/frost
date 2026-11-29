@@ -113,7 +113,10 @@ export function WorkspaceTopBar({
         <Link
           href="/"
           title="All Projects"
-          className="inline-flex h-8 shrink-0 items-center rounded-md px-1.5 text-neutral-100 transition-colors hover:bg-neutral-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400"
+          className={cn(
+            "h-8 shrink-0 items-center rounded-md px-1.5 text-neutral-100 transition-colors hover:bg-neutral-900 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400",
+            isProjectPage ? "hidden sm:inline-flex" : "inline-flex",
+          )}
         >
           <BrandLockup
             textClassName={isProjectPage ? "hidden sm:inline" : undefined}
@@ -125,7 +128,9 @@ export function WorkspaceTopBar({
             aria-label="Project context"
             className="flex min-w-0 items-center gap-1 sm:gap-1.5"
           >
-            <BreadcrumbSlash />
+            <span className="hidden sm:inline">
+              <BreadcrumbSlash />
+            </span>
             {projectName ? (
               <ProjectPicker
                 projects={projects}
