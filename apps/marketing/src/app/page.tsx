@@ -1,4 +1,5 @@
 import { DeployAnything } from "@/components/deploy-anything";
+import { FaqSection } from "@/components/faq-section";
 import { Footer } from "@/components/footer";
 import { Hero } from "@/components/hero";
 import { Install } from "@/components/install";
@@ -15,6 +16,7 @@ export default function Home() {
       <DeployAnything />
       <TechScroll />
       <WhatYouGet />
+      <FaqSection />
       <OpenSourceSection />
       <Install />
       <Footer />

@@ -3,17 +3,23 @@
 import { motion } from "framer-motion";
 import {
   Activity,
+  Bot,
   GitBranch,
   Globe,
   Lock,
   Moon,
   RotateCcw,
-  Settings,
   Zap,
 } from "lucide-react";
 import { IconBox } from "./icon-box";
 
 const features = [
+  {
+    icon: Activity,
+    title: "Zero-Downtime Deploys",
+    description:
+      "Health-checked rollouts. Traffic switches only after the new container is ready.",
+  },
   {
     icon: Lock,
     title: "Automatic SSL",
@@ -22,38 +28,36 @@ const features = [
   {
     icon: GitBranch,
     title: "GitHub Integration",
-    description: "Connect repo, push to deploy. Webhooks handle the rest.",
+    description: "Connect a repo, push to deploy. Webhooks handle the rest.",
   },
   {
     icon: Zap,
-    title: "Preview Environments",
-    description: "Every PR gets its own deployment. Test before merge.",
+    title: "PR Preview Environments",
+    description:
+      "Every pull request gets its own isolated deployment URL. Test before merge.",
   },
   {
     icon: RotateCcw,
     title: "Instant Rollbacks",
-    description: "One click to revert. Full deployment history.",
-  },
-  {
-    icon: Activity,
-    title: "Health Checks",
-    description: "Custom endpoints, configurable timeouts. Traffic waits.",
-  },
-  {
-    icon: Globe,
-    title: "Custom Domains",
-    description: "Multiple domains per service. Redirects supported.",
-  },
-  {
-    icon: Settings,
-    title: "Resource Limits",
-    description: "Set memory and CPU limits. Keep services in check.",
+    description: "One click to revert to any previous build with full logs.",
   },
   {
     icon: Moon,
     title: "Scale to Zero",
     description:
-      "Idle services and databases sleep. The next request wakes them up.",
+      "Idle services and Postgres databases sleep and wake automatically on the next request.",
+  },
+  {
+    icon: Globe,
+    title: "Custom Domains & Redirects",
+    description:
+      "Multiple domains per service, custom subdomains, and 301/307 redirects.",
+  },
+  {
+    icon: Bot,
+    title: "AI-Agent & REST API Ready",
+    description:
+      "Full REST API, OpenAPI spec, and clear build logs built for coding agents.",
   },
 ];
 

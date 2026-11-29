@@ -44,6 +44,8 @@ function TechItem({
         alt={name}
         width={20}
         height={20}
+        loading="lazy"
+        decoding="async"
         className="opacity-70"
       />
       <span className="text-sm text-muted-foreground">{name}</span>
@@ -58,7 +60,7 @@ export function TechScroll() {
         initial={{ opacity: 0 }}
         whileInView={{ opacity: 1 }}
         viewport={{ once: true }}
-        className="w-full"
+        className="w-full marquee-mask"
       >
         <div className="flex animate-scroll-reverse">
           {[...technologies, ...technologies].map((tech, i) => (
