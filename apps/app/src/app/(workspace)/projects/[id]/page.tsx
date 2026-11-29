@@ -14,6 +14,7 @@ import { api } from "@/lib/api";
 import { orpc } from "@/lib/orpc-client";
 import { getPreferredDomain } from "@/lib/service-url";
 import { useCreateServiceModal } from "../../_components/create-service-modal-provider";
+import { EnvironmentOverviewHeader } from "./_components/environment-overview-header";
 import {
   EnvironmentResourceSections,
   getEnvironmentObjectStorages,
@@ -178,14 +179,27 @@ export default function ProjectStartPage() {
   }
 
   return (
-    <EnvironmentResourceSections
-      projectId={projectId}
-      services={services}
-      databases={databases}
-      objectStorages={environmentObjectStorages}
-      domains={domains}
-      serverIp={serverIp}
-      onOpenDatabase={openDatabase}
-    />
+    <div className="space-y-6">
+      {environment && (
+        <EnvironmentOverviewHeader
+          projectId={projectId}
+          environmentName={environment.name}
+          environmentType={environment.type}
+          serviceCount={services.length}
+          databaseCount={databases.length}
+          objectStorageCount={environmentObjectStorages.length}
+          onAddResource={openCreateServiceModal}
+        />
+      )}
+      <EnvironmentResourceSections
+        projectId={projectId}
+        services={services}
+        databases={databases}
+        objectStorages={environmentObjectStorages}
+        domains={domains}
+        serverIp={serverIp}
+        onOpenDatabase={openDatabase}
+      />
+    </div>
   );
 }

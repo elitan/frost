@@ -1,19 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Archive } from "lucide-react";
+import { Archive, LayoutGrid, Plus, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { type ReactNode, type SyntheticEvent, useMemo } from "react";
-import { BrandLockup } from "@/components/brand-lockup";
-import { EnvironmentPicker } from "@/components/environment-picker";
-import { LeftMenuFooter } from "@/components/left-menu-footer";
-import { ProjectPicker } from "@/components/project-picker";
 import { ServiceRuntimeIndicator } from "@/components/service-runtime-indicator";
-import { ShellTopRow } from "@/components/shell-top-row";
 import { useDatabases } from "@/hooks/use-databases";
 import { useObjectStorages } from "@/hooks/use-object-storages";
-import { useProject, useProjects } from "@/hooks/use-projects";
 import type { Service } from "@/lib/api";
 import { api } from "@/lib/api";
 import {
@@ -23,6 +17,7 @@ import {
 import { orpc } from "@/lib/orpc-client";
 import { FALLBACK_ICON, getServiceIcon } from "@/lib/service-logo";
 import { getPreferredDomain } from "@/lib/service-url";
+import { cn } from "@/lib/utils";
 import {
   getEnvironmentObjectStorages,
   hasEnvironmentResources,
@@ -35,14 +30,13 @@ interface ProjectLeftMenuProps {
   selectedDatabaseId: string | null;
   selectedObjectStorageId: string | null;
   onOpenCreateService: () => void;
-  onOpenCreateEnvironment: () => void;
 }
 
 function getResourceItemClass(isActive: boolean): string {
   if (isActive) {
-    return "block w-full rounded-lg border border-neutral-500 bg-neutral-800/70 px-3 py-2 text-left";
+    return "block w-full rounded-lg border border-neutral-600 bg-neutral-800/70 px-3 py-2 text-left";
   }
-  return "block w-full rounded-lg border border-transparent px-3 py-2 text-left transition-colors hover:border-neutral-700 hover:bg-neutral-900";
+  return "block w-full rounded-lg border border-transparent px-3 py-2 text-left transition-colors hover:border-neutral-800 hover:bg-neutral-900";
 }
 
 function handleImageFallback(
@@ -119,11 +113,8 @@ export function ProjectLeftMenu({
   selectedDatabaseId,
   selectedObjectStorageId,
   onOpenCreateService,
-  onOpenCreateEnvironment,
 }: ProjectLeftMenuProps) {
-  const router = useRouter();
-  const { data: project } = useProject(projectId);
-  const { data: projects = [] } = useProjects();
+  const pathname = usePathname();
   const { data: databases = [] } = useDatabases(projectId);
   const { data: objectStorages = [] } = useObjectStorages(projectId);
   const { data: settings } = useQuery({
@@ -132,9 +123,6 @@ export function ProjectLeftMenu({
       return api.settings.get();
     },
   });
-  const { data: environments = [] } = useQuery(
-    orpc.environments.list.queryOptions({ input: { projectId } }),
-  );
   const { data: environment, isPending: isEnvironmentPending } = useQuery({
     ...orpc.environments.get.queryOptions({ input: { envId: currentEnvId } }),
     enabled: currentEnvId.length > 0,
@@ -200,159 +188,154 @@ export function ProjectLeftMenu({
   const environmentStartHref = currentEnvId
     ? `/projects/${projectId}/environments/${currentEnvId}`
     : projectStartHref;
+  const projectSettingsHref = `/projects/${projectId}/settings`;
 
-  function handleProjectChange(nextProjectId: string) {
-    router.push(`/projects/${nextProjectId}`);
-  }
-
-  function handleEnvironmentChange(nextEnvId: string) {
-    router.push(`/projects/${projectId}/environments/${nextEnvId}`);
-  }
+  const isProjectSettings = pathname.startsWith(projectSettingsHref);
+  const hasSelectedResource =
+    selectedServiceId !== null ||
+    selectedDatabaseId !== null ||
+    selectedObjectStorageId !== null;
+  const isOverviewActive = !isProjectSettings && !hasSelectedResource;
 
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r border-neutral-800 bg-neutral-950/40">
-      <ShellTopRow>
-        <div className="flex w-full items-center justify-center">
-          <Link
-            href="/"
-            className="inline-flex h-full items-center justify-center leading-none text-neutral-100 transition-colors hover:text-neutral-300"
-          >
-            <BrandLockup />
-          </Link>
-        </div>
-      </ShellTopRow>
-
-      <div className="border-b border-neutral-800 px-4 py-3">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">
-            Project
-          </p>
-          <Link
-            href={`/projects/${projectId}/settings`}
-            className="cursor-pointer text-xs text-neutral-400 transition-colors hover:text-neutral-100"
-          >
-            Settings
-          </Link>
-        </div>
-        <div className="mt-1">
-          {projects.length > 0 && project ? (
-            <ProjectPicker
-              projects={projects}
-              currentProjectId={projectId}
-              currentProjectName={project.name}
-              textHref={projectStartHref}
-              onSelect={handleProjectChange}
-              onCreateNew={function createProject() {
-                router.push("/projects/new");
-              }}
-            />
-          ) : (
-            <p className="text-sm text-neutral-200">{project?.name}</p>
+      <nav
+        aria-label="Project navigation"
+        className="space-y-0.5 border-b border-neutral-800 p-3"
+      >
+        <Link
+          href={environmentStartHref}
+          aria-current={isOverviewActive ? "page" : undefined}
+          className={cn(
+            "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400",
+            isOverviewActive
+              ? "bg-neutral-800/80 font-medium text-neutral-100"
+              : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-100",
           )}
-        </div>
-      </div>
-
-      <div className="border-b border-neutral-800 px-4 py-3">
-        <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">
-          Environment
-        </p>
-        <div className="mt-1">
-          {environments.length > 0 ? (
-            <EnvironmentPicker
-              environments={environments}
-              currentEnvId={currentEnvId}
-              textHref={environmentStartHref}
-              onSelect={handleEnvironmentChange}
-              onCreateNew={onOpenCreateEnvironment}
-            />
-          ) : (
-            <p className="truncate text-sm text-neutral-200">
-              {environment?.name ?? "No environment"}
-            </p>
+        >
+          <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Overview</span>
+        </Link>
+        <Link
+          href={projectSettingsHref}
+          aria-current={isProjectSettings ? "page" : undefined}
+          className={cn(
+            "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400",
+            isProjectSettings
+              ? "bg-neutral-800/80 font-medium text-neutral-100"
+              : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-100",
           )}
-        </div>
-      </div>
+        >
+          <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Project Settings</span>
+        </Link>
+      </nav>
 
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex-1 space-y-4 overflow-auto px-3 py-3">
+        <div className="flex-1 space-y-3 overflow-auto px-3 py-3">
           <div className="flex items-center justify-between px-1">
-            <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
               Resources
             </p>
             <button
               type="button"
               onClick={onOpenCreateService}
               disabled={!currentEnvId}
-              className="cursor-pointer text-xs text-neutral-400 transition-colors hover:text-neutral-100 disabled:cursor-not-allowed disabled:text-neutral-700"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 disabled:cursor-not-allowed disabled:text-neutral-700"
             >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Add
             </button>
           </div>
 
           {hasResources && (
-            <div className="space-y-1">
-              {services.map(function renderService(service) {
-                const serviceIcon = getServiceIcon(service) ?? FALLBACK_ICON;
-                const url =
-                  domains[service.id] ||
-                  (service.latestDeployment?.hostPort
-                    ? `${serverIp || "localhost"}:${service.latestDeployment.hostPort}`
-                    : null);
-                const href = currentEnvId
-                  ? `/projects/${projectId}/environments/${currentEnvId}/services/${service.id}`
-                  : `/projects/${projectId}`;
-                return (
-                  <ResourceListItem
-                    key={service.id}
-                    href={href}
-                    isActive={selectedServiceId === service.id}
-                    iconSrc={serviceIcon}
-                    iconFallback={FALLBACK_ICON}
-                    name={service.name}
-                    subtitle={url ?? "No public URL"}
-                    runtimeStatus={service.runtimeStatus}
-                    attentionStatus={service.attentionStatus}
-                  />
-                );
-              })}
+            <div className="space-y-4">
+              {services.length > 0 && (
+                <div className="space-y-1">
+                  <p className="px-1 text-[10px] font-medium uppercase tracking-wider text-neutral-600">
+                    Services
+                  </p>
+                  {services.map(function renderService(service) {
+                    const serviceIcon =
+                      getServiceIcon(service) ?? FALLBACK_ICON;
+                    const url =
+                      domains[service.id] ||
+                      (service.latestDeployment?.hostPort
+                        ? `${serverIp || "localhost"}:${service.latestDeployment.hostPort}`
+                        : null);
+                    const href = currentEnvId
+                      ? `/projects/${projectId}/environments/${currentEnvId}/services/${service.id}`
+                      : `/projects/${projectId}`;
+                    return (
+                      <ResourceListItem
+                        key={service.id}
+                        href={href}
+                        isActive={selectedServiceId === service.id}
+                        iconSrc={serviceIcon}
+                        iconFallback={FALLBACK_ICON}
+                        name={service.name}
+                        subtitle={url ?? "No public URL"}
+                        runtimeStatus={service.runtimeStatus}
+                        attentionStatus={service.attentionStatus}
+                      />
+                    );
+                  })}
+                </div>
+              )}
 
-              {databases.map(function renderDatabase(database) {
-                const href = currentEnvId
-                  ? `/projects/${projectId}/environments/${currentEnvId}/databases/${database.id}`
-                  : `/projects/${projectId}`;
-                return (
-                  <ResourceListItem
-                    key={database.id}
-                    href={href}
-                    isActive={selectedDatabaseId === database.id}
-                    iconSrc={getDatabaseLogoUrl(database.engine)}
-                    iconFallback={DATABASE_LOGO_FALLBACK}
-                    name={database.name}
-                    subtitle={`${database.engine} · manual`}
-                    runtimeStatus={database.runtimeStatus}
-                    attentionStatus={database.attentionStatus}
-                  />
-                );
-              })}
+              {databases.length > 0 && (
+                <div className="space-y-1">
+                  <p className="px-1 text-[10px] font-medium uppercase tracking-wider text-neutral-600">
+                    Databases
+                  </p>
+                  {databases.map(function renderDatabase(database) {
+                    const href = currentEnvId
+                      ? `/projects/${projectId}/environments/${currentEnvId}/databases/${database.id}`
+                      : `/projects/${projectId}`;
+                    return (
+                      <ResourceListItem
+                        key={database.id}
+                        href={href}
+                        isActive={selectedDatabaseId === database.id}
+                        iconSrc={getDatabaseLogoUrl(database.engine)}
+                        iconFallback={DATABASE_LOGO_FALLBACK}
+                        name={database.name}
+                        subtitle={`${database.engine} · manual`}
+                        runtimeStatus={database.runtimeStatus}
+                        attentionStatus={database.attentionStatus}
+                      />
+                    );
+                  })}
+                </div>
+              )}
 
-              {environmentObjectStorages.map(
-                function renderObjectStorage(objectStorage) {
-                  const href = currentEnvId
-                    ? `/projects/${projectId}/environments/${currentEnvId}/object-storages/${objectStorage.id}`
-                    : `/projects/${projectId}`;
-                  return (
-                    <ResourceListItem
-                      key={objectStorage.id}
-                      href={href}
-                      isActive={selectedObjectStorageId === objectStorage.id}
-                      icon={<Archive className="h-4 w-4" />}
-                      name={objectStorage.name}
-                      subtitle={objectStorage.endpoint ?? "S3 API"}
-                      runtimeStatus={objectStorage.runtimeStatus}
-                      attentionStatus={objectStorage.attentionStatus}
-                    />
-                  );
-                },
+              {environmentObjectStorages.length > 0 && (
+                <div className="space-y-1">
+                  <p className="px-1 text-[10px] font-medium uppercase tracking-wider text-neutral-600">
+                    Storage
+                  </p>
+                  {environmentObjectStorages.map(
+                    function renderObjectStorage(objectStorage) {
+                      const href = currentEnvId
+                        ? `/projects/${projectId}/environments/${currentEnvId}/object-storages/${objectStorage.id}`
+                        : `/projects/${projectId}`;
+                      return (
+                        <ResourceListItem
+                          key={objectStorage.id}
+                          href={href}
+                          isActive={
+                            selectedObjectStorageId === objectStorage.id
+                          }
+                          icon={<Archive className="h-4 w-4" />}
+                          name={objectStorage.name}
+                          subtitle={objectStorage.endpoint ?? "S3 API"}
+                          runtimeStatus={objectStorage.runtimeStatus}
+                          attentionStatus={objectStorage.attentionStatus}
+                        />
+                      );
+                    },
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -365,14 +348,12 @@ export function ProjectLeftMenu({
           )}
 
           {!hasResources && !(currentEnvId && isEnvironmentPending) && (
-            <div className="rounded-lg border border-neutral-800 bg-neutral-900 p-3 text-xs text-neutral-400">
+            <div className="rounded-lg border border-neutral-800 bg-neutral-900/60 p-3 text-xs text-neutral-400">
               No resources yet.
             </div>
           )}
         </div>
       </div>
-
-      <LeftMenuFooter />
     </aside>
   );
 }

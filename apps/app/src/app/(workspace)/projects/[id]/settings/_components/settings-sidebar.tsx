@@ -118,10 +118,7 @@ export function SettingsMobileTabs({
   const navItems = useNavItems(projectId);
 
   return (
-    <nav
-      aria-label="Project settings"
-      className="flex gap-1 overflow-x-auto pb-4"
-    >
+    <nav aria-label="Project settings" className="flex gap-1 overflow-x-auto">
       {navItems.map((item) => {
         const isActive = isActiveItem(activeSection, item.id);
         return (

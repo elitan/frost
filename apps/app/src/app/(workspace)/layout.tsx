@@ -3,19 +3,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
-import { BrandLockup } from "@/components/brand-lockup";
 import {
   CommandPalette,
   CommandPaletteProvider,
-  CommandPaletteTrigger,
 } from "@/components/command-palette";
-import { MainContentHeader } from "@/components/main-content-header";
 import { MobileNav } from "@/components/mobile-nav";
-import { ShellTopRow } from "@/components/shell-top-row";
 import {
   ProjectSidebarSkeleton,
   ResourceGridSkeleton,
-  SkeletonBlock,
 } from "@/components/skeletons";
 import { useDatabases } from "@/hooks/use-databases";
 import {
@@ -26,10 +21,11 @@ import { useObjectStorages } from "@/hooks/use-object-storages";
 import { orpc } from "@/lib/orpc-client";
 import { cn } from "@/lib/utils";
 import { CreateServiceModalProvider } from "./_components/create-service-modal-provider";
-import { WorkspaceLeftMenu } from "./_components/workspace-left-menu";
+import { WorkspaceTopBar } from "./_components/workspace-top-bar";
 import { CreateServiceModal } from "./projects/[id]/_components/create-service-modal";
 import { ProjectLeftMenu } from "./projects/[id]/_components/project-left-menu";
 import { CreateEnvironmentDialog } from "./projects/[id]/environments/_components/create-environment-dialog";
+import { ServerSettingsLeftMenu } from "./settings/_components/server-settings-left-menu";
 
 const SETTINGS_SECTION_LABELS: Record<string, string> = {
   monitoring: "Monitoring",
@@ -69,16 +65,16 @@ export default function WorkspaceLayout({
   const projectId = typeof rawProjectId === "string" ? rawProjectId : "";
   const isProjectPage =
     pathname.startsWith("/projects/") && projectId.length > 0;
+  const isMonitoringPage = pathname === "/settings/monitoring";
+  const isServerSettingsPage =
+    (pathname === "/settings" || pathname.startsWith("/settings/")) &&
+    !isMonitoringPage;
   const isResourceDetailPage =
     /^\/projects\/[^/]+\/environments\/[^/]+\/(services|databases|object-storages)\//.test(
       pathname,
     );
-  const isSettingsPage =
-    pathname === "/settings" ||
-    pathname.startsWith("/settings/") ||
-    /^\/projects\/[^/]+\/settings(\/|$)/.test(pathname);
-  const shouldCenterContent = isSettingsPage && !isResourceDetailPage;
-  const showMainContentHeader = !isResourceDetailPage;
+  const hasSidebar = isProjectPage || isServerSettingsPage;
+  const shouldCenterContent = !isProjectPage && !isServerSettingsPage;
 
   const [createServiceModalOpen, setCreateServiceModalOpen] = useState(false);
   const [createEnvDialogOpen, setCreateEnvDialogOpen] = useState(false);
@@ -192,12 +188,12 @@ export default function WorkspaceLayout({
         return project.name;
       }
       if (pathname === "/settings") {
-        return "Settings";
+        return "Server Settings";
       }
       if (pathname.startsWith("/settings/")) {
         const section = pathname.replace(/^\/settings\//, "").split("/")[0];
         return formatTitleSegments([
-          "Settings",
+          "Server Settings",
           getSettingsSectionLabel(section),
         ]);
       }
@@ -214,77 +210,6 @@ export default function WorkspaceLayout({
 
   // Layout-level default for every workspace route; pages may override.
   useDocumentTitle(documentTitle, { fallback: true });
-
-  const mainHeaderTitle = useMemo(
-    function getMainHeaderTitle() {
-      if (pathname === "/") {
-        return "Projects";
-      }
-
-      if (pathname === "/projects/new") {
-        return "New Project";
-      }
-
-      if (isProjectPage) {
-        const projectLabel = project?.name ?? (
-          <SkeletonBlock className="h-4 w-28" />
-        );
-        const pathAfterProject = pathname.replace(/^\/projects\/[^/]+/, "");
-
-        if (pathAfterProject.startsWith("/settings")) {
-          return (
-            <span className="flex items-center gap-2">
-              <span className="truncate text-neutral-100">{projectLabel}</span>
-              <span className="text-neutral-500">/</span>
-              <span className="text-neutral-400">Settings</span>
-            </span>
-          );
-        }
-
-        if (pathAfterProject.startsWith("/environments")) {
-          return (
-            <span className="flex items-center gap-2">
-              <span className="truncate text-neutral-100">{projectLabel}</span>
-              <span className="text-neutral-500">/</span>
-              <span className="text-neutral-400">Environments</span>
-            </span>
-          );
-        }
-
-        if (pathAfterProject.startsWith("/databases")) {
-          return (
-            <span className="flex items-center gap-2">
-              <span className="truncate text-neutral-100">{projectLabel}</span>
-              <span className="text-neutral-500">/</span>
-              <span className="text-neutral-400">Databases</span>
-            </span>
-          );
-        }
-
-        return projectLabel;
-      }
-
-      if (pathname.startsWith("/settings/")) {
-        const section = pathname.replace(/^\/settings\//, "").split("/")[0];
-        return (
-          <span className="flex items-center gap-2">
-            <span className="text-neutral-100">Settings</span>
-            <span className="text-neutral-500">/</span>
-            <span className="text-neutral-400">
-              {getSettingsSectionLabel(section)}
-            </span>
-          </span>
-        );
-      }
-
-      if (pathname === "/settings") {
-        return "Settings";
-      }
-
-      return "Workspace";
-    },
-    [pathname, isProjectPage, project?.name],
-  );
 
   const bodyClassName = cn(
     "min-h-0 min-w-0 flex-1",
@@ -317,61 +242,81 @@ export default function WorkspaceLayout({
     [],
   );
 
+  const sidebarNode = isProjectPage ? (
+    isEnvironmentsLoading ? (
+      <ProjectSidebarSkeleton />
+    ) : (
+      <ProjectLeftMenu
+        projectId={projectId}
+        currentEnvId={currentEnvId}
+        selectedServiceId={selectedServiceId}
+        selectedDatabaseId={selectedDatabaseId}
+        selectedObjectStorageId={selectedObjectStorageId}
+        onOpenCreateService={function openCreateService() {
+          createServiceModalContextValue.openCreateServiceModal();
+        }}
+      />
+    )
+  ) : isServerSettingsPage ? (
+    <ServerSettingsLeftMenu />
+  ) : null;
+
+  const mainContent = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-neutral-950/20">
+      <div className={bodyClassName}>
+        {isProjectPage && isEnvironmentsLoading ? (
+          isResourceDetailPage ? null : (
+            <ResourceGridSkeleton />
+          )
+        ) : shouldCenterContent ? (
+          <div className="mx-auto w-full max-w-[1200px]">{children}</div>
+        ) : (
+          children
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <CommandPaletteProvider>
       <CreateServiceModalProvider value={createServiceModalContextValue}>
-        <main className="fixed inset-0 flex min-h-0">
-          <MobileNav
-            open={mobileNavOpen}
-            onOpenChange={setMobileNavOpen}
-            sidebar={
-              isProjectPage ? (
-                isEnvironmentsLoading ? (
-                  <ProjectSidebarSkeleton header={<SidebarBrandRow />} />
-                ) : (
-                  <ProjectLeftMenu
-                    projectId={projectId}
-                    currentEnvId={currentEnvId}
-                    selectedServiceId={selectedServiceId}
-                    selectedDatabaseId={selectedDatabaseId}
-                    selectedObjectStorageId={selectedObjectStorageId}
-                    onOpenCreateService={function openCreateService() {
-                      createServiceModalContextValue.openCreateServiceModal();
-                    }}
-                    onOpenCreateEnvironment={openCreateEnvironmentDialog}
-                  />
-                )
-              ) : (
-                <WorkspaceLeftMenu />
-              )
-            }
-          >
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-neutral-950/20">
-              {showMainContentHeader && (
-                <MainContentHeader
-                  title={mainHeaderTitle}
-                  actions={
-                    isProjectPage ? (
-                      <CommandPaletteTrigger compact />
-                    ) : undefined
-                  }
+        <main className="fixed inset-0 flex min-h-0 flex-col">
+          {hasSidebar ? (
+            <MobileNav
+              open={mobileNavOpen}
+              onOpenChange={setMobileNavOpen}
+              sidebar={sidebarNode}
+              layout="below-header"
+              header={
+                <WorkspaceTopBar
+                  hasSidebar
+                  isProjectPage={isProjectPage}
+                  projectId={projectId}
+                  projectName={project?.name ?? null}
+                  environments={environments}
+                  currentEnvId={currentEnvId}
+                  isEnvironmentsLoading={isEnvironmentsLoading}
+                  onOpenCreateEnvironment={openCreateEnvironmentDialog}
                 />
-              )}
-              <div className={bodyClassName}>
-                {isProjectPage && isEnvironmentsLoading ? (
-                  isResourceDetailPage ? null : (
-                    <ResourceGridSkeleton />
-                  )
-                ) : shouldCenterContent ? (
-                  <div className="mx-auto w-full max-w-[1200px]">
-                    {children}
-                  </div>
-                ) : (
-                  children
-                )}
-              </div>
-            </div>
-          </MobileNav>
+              }
+            >
+              {mainContent}
+            </MobileNav>
+          ) : (
+            <>
+              <WorkspaceTopBar
+                hasSidebar={false}
+                isProjectPage={false}
+                projectId=""
+                projectName={null}
+                environments={[]}
+                currentEnvId=""
+                isEnvironmentsLoading={false}
+                onOpenCreateEnvironment={openCreateEnvironmentDialog}
+              />
+              <div className="flex min-h-0 flex-1">{mainContent}</div>
+            </>
+          )}
         </main>
 
         {isProjectPage && currentEnvId && (
@@ -425,15 +370,5 @@ export default function WorkspaceLayout({
         />
       </CreateServiceModalProvider>
     </CommandPaletteProvider>
-  );
-}
-
-function SidebarBrandRow() {
-  return (
-    <ShellTopRow>
-      <div className="flex w-full items-center justify-center">
-        <BrandLockup />
-      </div>
-    </ShellTopRow>
   );
 }

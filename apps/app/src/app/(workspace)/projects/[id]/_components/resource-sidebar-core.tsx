@@ -24,6 +24,8 @@ interface ResourceSidebarCoreProps<T extends string = never> {
   onClose: () => void;
   title: string;
   icon: React.ReactNode;
+  statusBadge?: React.ReactNode;
+  headerActions?: React.ReactNode;
   coreSections: CoreSidebarSections;
   extraTabs?: CoreSidebarExtraTab<T>[];
   resetKey?: string | null;
@@ -54,6 +56,8 @@ export function ResourceSidebarCore<T extends string = never>({
   onClose,
   title,
   icon,
+  statusBadge,
+  headerActions,
   coreSections,
   extraTabs = [],
   resetKey,
@@ -156,6 +160,8 @@ export function ResourceSidebarCore<T extends string = never>({
       onClose={onClose}
       title={title}
       icon={icon}
+      statusBadge={statusBadge}
+      headerActions={headerActions}
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={setActiveTab}

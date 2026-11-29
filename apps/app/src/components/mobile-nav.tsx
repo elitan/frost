@@ -23,6 +23,8 @@ interface MobileNavProps {
   sidebar: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  header?: ReactNode;
+  layout?: "inline" | "below-header";
   children: ReactNode;
 }
 
@@ -34,6 +36,8 @@ export function MobileNav({
   sidebar,
   open,
   onOpenChange,
+  header,
+  layout = "inline",
   children,
 }: MobileNavProps) {
   const pathname = usePathname();
@@ -55,8 +59,8 @@ export function MobileNav({
     };
   }, []);
 
-  return (
-    <MobileNavContext.Provider value={contextValue}>
+  const body = (
+    <>
       <div className="hidden h-full shrink-0 lg:flex">{sidebar}</div>
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent
@@ -68,6 +72,19 @@ export function MobileNav({
         </SheetContent>
       </Sheet>
       {children}
+    </>
+  );
+
+  return (
+    <MobileNavContext.Provider value={contextValue}>
+      {layout === "below-header" ? (
+        <>
+          {header}
+          <div className="flex min-h-0 flex-1">{body}</div>
+        </>
+      ) : (
+        body
+      )}
     </MobileNavContext.Provider>
   );
 }

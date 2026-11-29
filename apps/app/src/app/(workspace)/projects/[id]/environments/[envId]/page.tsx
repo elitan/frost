@@ -1,15 +1,17 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMemo } from "react";
+import { ResourceGridSkeleton } from "@/components/skeletons";
 import { Card, CardContent } from "@/components/ui/card";
 import { useDatabases } from "@/hooks/use-databases";
 import { useObjectStorages } from "@/hooks/use-object-storages";
 import { api } from "@/lib/api";
 import { orpc } from "@/lib/orpc-client";
 import { getPreferredDomain } from "@/lib/service-url";
+import { useCreateServiceModal } from "../../../../_components/create-service-modal-provider";
+import { EnvironmentOverviewHeader } from "../../_components/environment-overview-header";
 import {
   EnvironmentResourceSections,
   getEnvironmentObjectStorages,
@@ -19,6 +21,7 @@ import {
 export default function EnvironmentDetailPage() {
   const params = useParams();
   const router = useRouter();
+  const { openCreateServiceModal } = useCreateServiceModal();
   const projectId = params.id as string;
   const envId = params.envId as string;
 
@@ -104,13 +107,7 @@ export default function EnvironmentDetailPage() {
   }
 
   if (isLoading) {
-    return (
-      <Card className="border-neutral-800 bg-neutral-900">
-        <CardContent className="py-10 text-center text-sm text-neutral-400">
-          Loading resources...
-        </CardContent>
-      </Card>
-    );
+    return <ResourceGridSkeleton />;
   }
 
   if (!environment) {
@@ -123,28 +120,27 @@ export default function EnvironmentDetailPage() {
     );
   }
 
+  const header = (
+    <EnvironmentOverviewHeader
+      projectId={projectId}
+      environmentName={environment.name}
+      environmentType={environment.type}
+      serviceCount={services.length}
+      databaseCount={databases.length}
+      objectStorageCount={environmentObjectStorages.length}
+      onAddResource={openCreateServiceModal}
+    />
+  );
+
   if (!hasResources) {
     return (
       <div className="space-y-6">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">
-              Environment
-            </p>
-            <p className="truncate text-sm text-neutral-200">
-              {environment.name}
-            </p>
-          </div>
-          <Link
-            href={`/projects/${projectId}/settings/environments`}
-            className="text-sm text-neutral-400 transition-colors hover:text-neutral-100"
-          >
-            Manage Environments
-          </Link>
-        </div>
-        <Card className="border-neutral-800 bg-neutral-900">
-          <CardContent className="py-10 text-center text-sm text-neutral-400">
-            No services, databases, or object storage yet.
+        {header}
+        <Card className="border-neutral-800 bg-neutral-900/60">
+          <CardContent className="py-12 text-center text-sm text-neutral-400">
+            No services, databases, or object storage yet. Click{" "}
+            <span className="font-medium text-neutral-200">Add Resource</span>{" "}
+            to deploy your first workload.
           </CardContent>
         </Card>
       </div>
@@ -153,22 +149,7 @@ export default function EnvironmentDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">
-            Environment
-          </p>
-          <p className="truncate text-sm text-neutral-200">
-            {environment.name}
-          </p>
-        </div>
-        <Link
-          href={`/projects/${projectId}/settings/environments`}
-          className="text-sm text-neutral-400 transition-colors hover:text-neutral-100"
-        >
-          Manage Environments
-        </Link>
-      </div>
+      {header}
 
       <EnvironmentResourceSections
         projectId={projectId}
