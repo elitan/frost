@@ -679,6 +679,7 @@ export const replicasSchema = z.object({
   replicaIndex: z.number(),
   containerId: z.string().nullable(),
   hostPort: z.number().nullable(),
+  portMappings: z.string().nullable(),
   status: replicaStatusSchema,
   createdAt: z.number(),
 });
@@ -689,6 +690,7 @@ export const newReplicasSchema = z.object({
   replicaIndex: z.number(),
   containerId: z.string().nullable(),
   hostPort: z.number().nullable(),
+  portMappings: z.string().nullable().optional(),
   status: replicaStatusSchema.optional(),
   createdAt: z.number().optional(),
 });
@@ -699,6 +701,7 @@ export const replicasUpdateSchema = z.object({
   replicaIndex: z.number().optional(),
   containerId: z.string().nullable().optional(),
   hostPort: z.number().nullable().optional(),
+  portMappings: z.string().nullable().optional(),
   status: replicaStatusSchema.optional(),
   createdAt: z.number().optional(),
 });
@@ -706,6 +709,21 @@ export const replicasUpdateSchema = z.object({
 export type Replicas = z.infer<typeof replicasSchema>;
 export type NewReplicas = z.infer<typeof newReplicasSchema>;
 export type ReplicasUpdate = z.infer<typeof replicasUpdateSchema>;
+
+export const servicePublicPortProtocolSchema = z.enum(["tcp"]);
+export const servicePublicPortProxyProtocolSchema = z.enum(["off", "v2"]);
+
+export const servicePublicPortsSchema = z.object({
+  id: z.string(),
+  serviceId: z.string(),
+  hostPort: z.number().int().min(1).max(65535),
+  containerPort: z.number().int().min(1).max(65535),
+  protocol: servicePublicPortProtocolSchema,
+  proxyProtocol: servicePublicPortProxyProtocolSchema,
+  createdAt: z.number(),
+});
+
+export type ServicePublicPort = z.infer<typeof servicePublicPortsSchema>;
 
 export const databasesSchema = z.object({
   id: z.string(),

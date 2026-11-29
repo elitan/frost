@@ -13,6 +13,17 @@ export const frostConfigSchema = z
   .object({
     dockerfile: z.string().optional(),
     port: z.number().min(1).max(65535).optional(),
+    public_ports: z
+      .array(
+        z
+          .object({
+            host_port: z.number().int().min(1).max(65535),
+            container_port: z.number().int().min(1).max(65535),
+            proxy_protocol: z.enum(["off", "v2"]).optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     health_check: z
       .object({
         path: z.string().optional(),

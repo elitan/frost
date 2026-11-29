@@ -15,6 +15,7 @@ import {
 import {
   useDeployService,
   useService,
+  useServicePublicPorts,
   useUpdateService,
 } from "@/hooks/use-services";
 
@@ -34,9 +35,11 @@ interface ScaleToZeroCardProps {
 
 export function ScaleToZeroCard({ serviceId }: ScaleToZeroCardProps) {
   const { data: service } = useService(serviceId);
+  const { data: publicPorts = [] } = useServicePublicPorts(serviceId);
   const envId = service?.environmentId ?? "";
   const updateMutation = useUpdateService(serviceId, envId);
   const deployMutation = useDeployService(serviceId, envId);
+  const hasPublicPorts = publicPorts.length > 0;
 
   const [value, setValue] = useState("off");
   const initialValue = useRef("off");
@@ -74,8 +77,9 @@ export function ScaleToZeroCard({ serviceId }: ScaleToZeroCardProps) {
           onClick: () => deployMutation.mutateAsync(),
         },
       });
-    } catch {
-      toast.error("Failed to save");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to save";
+      toast.error(message);
     }
   }
 
@@ -86,11 +90,18 @@ export function ScaleToZeroCard({ serviceId }: ScaleToZeroCardProps) {
       title="Scale to Zero"
       description="Stop the service's containers after a period with no network traffic (on by default, after 15 minutes). The next request to one of its domains starts it again, so that request waits for the cold start. Requests from other services or straight to its port do not wake it: choose Always on for internal-only services and background workers."
       onSubmit={handleSave}
+      footerLeft={
+        hasPublicPorts ? (
+          <span className="text-xs text-neutral-500">
+            Locked to Always on while Public TCP Ports are configured.
+          </span>
+        ) : undefined
+      }
       footerRight={
         <Button
           size="sm"
           type="submit"
-          disabled={updateMutation.isPending || !hasChanges}
+          disabled={updateMutation.isPending || !hasChanges || hasPublicPorts}
         >
           {updateMutation.isPending ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -101,7 +112,8 @@ export function ScaleToZeroCard({ serviceId }: ScaleToZeroCardProps) {
       }
     >
       <Select
-        value={value}
+        value={hasPublicPorts ? "off" : value}
+        disabled={hasPublicPorts}
         onValueChange={function onValueChange(next) {
           // Radix can emit "" (e.g. on form reset); an empty item value throws.
           if (next) setValue(next);

@@ -4,10 +4,15 @@ import { createConnection } from "node:net";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
-import { db } from "./db";
-import { ACTIVE_DEPLOYMENT_STATUSES } from "./deployment-statuses";
+import {
+  getDatabaseTargetReservedPorts,
+  getReservedHostPorts,
+  parsePublishedHostPorts,
+} from "./host-ports";
 import { runCommand } from "./process-runner";
 import { buildDockerRunArgs, shellEscape } from "./shell-escape";
+
+export { getDatabaseTargetReservedPorts, parsePublishedHostPorts };
 
 const execAsync = promisify(exec);
 
@@ -519,11 +524,18 @@ export interface FileMount {
  */
 export type PortBinding = "loopback" | "all";
 
+export interface ExtraPortMapping {
+  hostPort: number;
+  containerPort: number;
+  portBinding?: PortBinding;
+}
+
 export interface RunContainerOptions {
   imageName: string;
   hostPort: number;
   containerPort?: number;
   portBinding?: PortBinding;
+  extraPorts?: ExtraPortMapping[];
   name: string;
   entrypoint?: string;
   envVars?: Record<string, string>;
@@ -813,141 +825,15 @@ export function isContainerNameConflictError(error: string): boolean {
   return error.includes("is already in use by container");
 }
 
-function isMissingTableError(error: unknown): boolean {
-  return error instanceof Error && error.message.includes("no such table");
-}
-
-function getNumericProperty(
-  value: unknown,
-  property: "hostPort" | "runtimeHostPort",
-): number | null {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-
-  const propertyValue = (value as Record<string, unknown>)[property];
-  return typeof propertyValue === "number" ? propertyValue : null;
-}
-
-export function getDatabaseTargetReservedPorts(input: {
-  providerRefJson: string;
-  runtimeHostPort?: number | null;
-}): number[] {
-  let providerRef: unknown;
-  try {
-    providerRef = JSON.parse(input.providerRefJson);
-  } catch {
-    providerRef = null;
-  }
-
-  const ports = new Set<number>();
-  const hostPort = getNumericProperty(providerRef, "hostPort");
-  const providerRuntimeHostPort = getNumericProperty(
-    providerRef,
-    "runtimeHostPort",
-  );
-
-  if (hostPort !== null) {
-    ports.add(hostPort);
-  }
-  if (providerRuntimeHostPort !== null) {
-    ports.add(providerRuntimeHostPort);
-  }
-  if (typeof input.runtimeHostPort === "number") {
-    ports.add(input.runtimeHostPort);
-  }
-
-  return [...ports];
-}
-
-/**
- * Extract published host ports from `docker ps --format '{{.Ports}}'` output,
- * e.g. "127.0.0.1:10001->8080/tcp" or "0.0.0.0:10002->80/tcp, [::]:10002->80/tcp".
- * Exposed-but-unpublished ports ("5432/tcp") are ignored.
- */
-export function parsePublishedHostPorts(output: string): Set<number> {
-  const ports = new Set<number>();
-  for (const match of output.matchAll(/:(\d+)(?:-(\d+))?->/g)) {
-    const start = Number.parseInt(match[1], 10);
-    const end = match[2] ? Number.parseInt(match[2], 10) : start;
-    for (let port = start; port <= end; port++) {
-      ports.add(port);
-    }
-  }
-  return ports;
-}
-
 export async function getAvailablePort(
   start: number = 10000,
   end: number = 20000,
   exclude?: Set<number>,
 ): Promise<number> {
-  const usedPorts = new Set<number>();
-
-  try {
-    const { stdout } = await execAsync(`docker ps -a --format '{{.Ports}}'`);
-    for (const port of parsePublishedHostPorts(stdout)) {
-      usedPorts.add(port);
-    }
-  } catch {
-    // Ignore errors
-  }
-
-  try {
-    const deployments = await db
-      .selectFrom("deployments")
-      .select("hostPort")
-      .where("hostPort", "is not", null)
-      .where("status", "in", [...ACTIVE_DEPLOYMENT_STATUSES])
-      .execute();
-    for (const d of deployments) {
-      if (d.hostPort) {
-        usedPorts.add(d.hostPort);
-      }
-    }
-  } catch (error) {
-    if (!isMissingTableError(error)) {
-      throw error;
-    }
-  }
-
-  try {
-    const replicas = await db
-      .selectFrom("replicas")
-      .select("hostPort")
-      .where("hostPort", "is not", null)
-      .where("status", "in", ["pending", "running"])
-      .execute();
-    for (const r of replicas) {
-      if (r.hostPort) {
-        usedPorts.add(r.hostPort);
-      }
-    }
-  } catch (error) {
-    if (!isMissingTableError(error)) {
-      throw error;
-    }
-  }
-
-  try {
-    const databaseTargets = await db
-      .selectFrom("databaseTargets")
-      .select(["providerRefJson", "runtimeHostPort"])
-      .where("lifecycleStatus", "in", ["active", "stopped"])
-      .execute();
-    for (const target of databaseTargets) {
-      for (const port of getDatabaseTargetReservedPorts(target)) {
-        usedPorts.add(port);
-      }
-    }
-  } catch (error) {
-    if (!isMissingTableError(error)) {
-      throw error;
-    }
-  }
+  const reserved = await getReservedHostPorts();
 
   for (let port = start; port < end; port++) {
-    if (!usedPorts.has(port) && !exclude?.has(port)) {
+    if (!reserved.has(port) && !exclude?.has(port)) {
       return port;
     }
   }

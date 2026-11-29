@@ -23,6 +23,7 @@ import { HealthCheckCard } from "../services/[serviceId]/settings/_components/he
 import { HostnameCard } from "../services/[serviceId]/settings/_components/hostname-card";
 import { ImageConfigCard } from "../services/[serviceId]/settings/_components/image-config-card";
 import { MemoryLimitCard } from "../services/[serviceId]/settings/_components/memory-limit-card";
+import { PublicTcpPortsCard } from "../services/[serviceId]/settings/_components/public-tcp-ports-card";
 import { ReplicaCountCard } from "../services/[serviceId]/settings/_components/replica-count-card";
 import { RequestTimeoutCard } from "../services/[serviceId]/settings/_components/request-timeout-card";
 import { ScaleToZeroCard } from "../services/[serviceId]/settings/_components/scale-to-zero-card";
@@ -376,6 +377,7 @@ export function SidebarSettings({ service, projectId }: SidebarSettingsProps) {
         {activeTab === "runtime" && (
           <>
             <ContainerPortCard serviceId={service.id} />
+            <PublicTcpPortsCard serviceId={service.id} />
             <ReplicaCountCard serviceId={service.id} />
             <ScaleToZeroCard serviceId={service.id} />
             <HealthCheckCard serviceId={service.id} />

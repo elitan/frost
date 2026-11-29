@@ -10,6 +10,14 @@ import {
 import { syncCaddyConfig } from "@/lib/domains";
 import { cleanupService } from "@/lib/lifecycle";
 import {
+  addServicePublicPort,
+  hasServicePublicPorts,
+  listServicePublicPortsWithStatus,
+  removeServicePublicPort,
+  ServicePublicPortConflictError,
+  ServicePublicPortValidationError,
+} from "@/lib/service-public-ports";
+import {
   ensureServiceAwake,
   ServiceWakeError,
   sleepService,
@@ -325,8 +333,17 @@ export const services = {
       updates.drainTimeout = input.drainTimeout;
     if (input.requestTimeout !== undefined)
       updates.requestTimeout = input.requestTimeout;
-    if (input.scaleToZeroMinutes !== undefined)
+    if (input.scaleToZeroMinutes !== undefined) {
+      if (
+        input.scaleToZeroMinutes !== null &&
+        (await hasServicePublicPorts(input.serviceId))
+      ) {
+        throw new ORPCError("BAD_REQUEST", {
+          message: "Remove public TCP ports before enabling scale-to-zero",
+        });
+      }
       updates.scaleToZeroMinutes = input.scaleToZeroMinutes;
+    }
     if (input.volumes !== undefined)
       updates.volumes = JSON.stringify(input.volumes);
     if (input.registryId !== undefined) updates.registryId = input.registryId;
@@ -495,6 +512,73 @@ export const services = {
         return { name: v.name, path: v.path, sizeBytes };
       }),
     );
+  }),
+
+  listPublicPorts: os.services.listPublicPorts.handler(async ({ input }) => {
+    const service = await db
+      .selectFrom("services")
+      .select(["id", "serviceType"])
+      .where("id", "=", input.serviceId)
+      .executeTakeFirst();
+
+    if (!service) {
+      throw new ORPCError("NOT_FOUND", { message: "Service not found" });
+    }
+    assertUserService(service);
+
+    return listServicePublicPortsWithStatus(input.serviceId);
+  }),
+
+  addPublicPort: os.services.addPublicPort.handler(async ({ input }) => {
+    const service = await db
+      .selectFrom("services")
+      .select(["id", "serviceType"])
+      .where("id", "=", input.serviceId)
+      .executeTakeFirst();
+
+    if (!service) {
+      throw new ORPCError("NOT_FOUND", { message: "Service not found" });
+    }
+    assertUserService(service);
+
+    try {
+      return await addServicePublicPort(input.serviceId, {
+        hostPort: input.hostPort,
+        containerPort: input.containerPort,
+        proxyProtocol: input.proxyProtocol,
+      });
+    } catch (error) {
+      if (error instanceof ServicePublicPortConflictError) {
+        throw new ORPCError("CONFLICT", { message: error.message });
+      }
+      if (error instanceof ServicePublicPortValidationError) {
+        throw new ORPCError("BAD_REQUEST", { message: error.message });
+      }
+      throw error;
+    }
+  }),
+
+  removePublicPort: os.services.removePublicPort.handler(async ({ input }) => {
+    const service = await db
+      .selectFrom("services")
+      .select(["id", "serviceType"])
+      .where("id", "=", input.serviceId)
+      .executeTakeFirst();
+
+    if (!service) {
+      throw new ORPCError("NOT_FOUND", { message: "Service not found" });
+    }
+    assertUserService(service);
+
+    const removed = await removeServicePublicPort(
+      input.serviceId,
+      input.portId,
+    );
+    if (!removed) {
+      throw new ORPCError("NOT_FOUND", { message: "Public port not found" });
+    }
+
+    return { success: true };
   }),
 
   createBatch: os.services.createBatch.handler(async ({ input }) => {

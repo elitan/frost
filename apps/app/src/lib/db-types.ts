@@ -283,6 +283,7 @@ export interface Replicas {
   hostPort: number | null;
   status: Generated<'pending' | 'running' | 'failed' | 'stopped'>;
   createdAt: Generated<number>;
+  portMappings: string | null;
 }
 
 export interface ServiceDatabaseBindings {
@@ -291,6 +292,16 @@ export interface ServiceDatabaseBindings {
   databaseId: string;
   envVarKey: string;
   createdAt: number;
+}
+
+export interface ServicePublicPorts {
+  id: string;
+  serviceId: string;
+  hostPort: number;
+  containerPort: number;
+  protocol: Generated<'tcp'>;
+  proxyProtocol: Generated<'off' | 'v2'>;
+  createdAt: Generated<number>;
 }
 
 export interface Services {
@@ -356,6 +367,7 @@ export interface DB {
   registries: Registries;
   replicas: Replicas;
   serviceDatabaseBindings: ServiceDatabaseBindings;
+  servicePublicPorts: ServicePublicPorts;
   services: Services;
   settings: Settings;
 }

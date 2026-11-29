@@ -1,6 +1,11 @@
 import { oc } from "@orpc/contract";
 import { z } from "zod";
-import { deploymentsSchema, servicesSchema } from "@/lib/db-schemas";
+import {
+  deploymentsSchema,
+  servicePublicPortProxyProtocolSchema,
+  servicePublicPortsSchema,
+  servicesSchema,
+} from "@/lib/db-schemas";
 import {
   SCALE_TO_ZERO_MAX_MINUTES,
   SCALE_TO_ZERO_MIN_MINUTES,
@@ -15,6 +20,11 @@ const volumeInfoSchema = z.object({
   name: z.string(),
   path: z.string(),
   sizeBytes: z.number().nullable(),
+});
+
+const servicePublicPortWithStatusSchema = servicePublicPortsSchema.extend({
+  active: z.boolean(),
+  redeployRequired: z.boolean(),
 });
 
 export const servicesContract = {
@@ -137,6 +147,31 @@ export const servicesContract = {
     .route({ method: "GET", path: "/services/{serviceId}/volumes" })
     .input(z.object({ serviceId: z.string() }))
     .output(z.array(volumeInfoSchema)),
+
+  listPublicPorts: oc
+    .route({ method: "GET", path: "/services/{serviceId}/public-ports" })
+    .input(z.object({ serviceId: z.string() }))
+    .output(z.array(servicePublicPortWithStatusSchema)),
+
+  addPublicPort: oc
+    .route({ method: "POST", path: "/services/{serviceId}/public-ports" })
+    .input(
+      z.object({
+        serviceId: z.string(),
+        hostPort: z.number().int().min(1).max(65535),
+        containerPort: z.number().int().min(1).max(65535),
+        proxyProtocol: servicePublicPortProxyProtocolSchema.default("off"),
+      }),
+    )
+    .output(servicePublicPortWithStatusSchema),
+
+  removePublicPort: oc
+    .route({
+      method: "DELETE",
+      path: "/services/{serviceId}/public-ports/{portId}",
+    })
+    .input(z.object({ serviceId: z.string(), portId: z.string() }))
+    .output(z.object({ success: z.boolean() })),
 
   createBatch: oc
     .route({

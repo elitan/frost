@@ -118,6 +118,39 @@ health_check:
     expect(config.deploy?.replicas).toBe(3);
     expect(config.deploy?.drain_timeout).toBe(30);
   });
+
+  test("parses public_ports", () => {
+    const yaml = `
+port: 8080
+public_ports:
+  - host_port: 25
+    container_port: 25
+    proxy_protocol: v2
+  - host_port: 465
+    container_port: 465
+  - host_port: 993
+    container_port: 993
+`;
+    const config = parseFrostConfig(yaml);
+    expect(config.public_ports).toEqual([
+      { host_port: 25, container_port: 25, proxy_protocol: "v2" },
+      { host_port: 465, container_port: 465 },
+      { host_port: 993, container_port: 993 },
+    ]);
+  });
+
+  test("rejects invalid public_ports", () => {
+    expect(() =>
+      parseFrostConfig(
+        "public_ports:\n  - host_port: 0\n    container_port: 25",
+      ),
+    ).toThrow();
+    expect(() =>
+      parseFrostConfig(
+        "public_ports:\n  - host_port: 25\n    container_port: 25\n    proxy_protocol: v1",
+      ),
+    ).toThrow();
+  });
 });
 
 function makeService(overrides: Record<string, unknown> = {}) {

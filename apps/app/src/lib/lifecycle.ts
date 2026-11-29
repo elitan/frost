@@ -8,6 +8,7 @@ import { db } from "./db";
 import { removeNetwork, stopContainer, stopContainersByLabel } from "./docker";
 import { syncCaddyConfig } from "./domains";
 import { removeGarageRuntimeConfig } from "./garage-runtime";
+import { stopServicePublicPortGateways } from "./service-public-ports";
 import { removeSSLCerts } from "./ssl";
 import { buildVolumeName, removeVolume } from "./volumes";
 
@@ -45,6 +46,7 @@ async function cleanupServiceResources(
 }
 
 async function stopServiceContainers(serviceId: string): Promise<void> {
+  await stopServicePublicPortGateways(serviceId);
   await stopContainersByLabel("frost.service.id", serviceId);
 
   const deployments = await db

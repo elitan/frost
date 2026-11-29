@@ -15,6 +15,35 @@
       "maximum": 65535,
       "description": "Container port the app listens on"
     },
+    "public_ports": {
+      "type": "array",
+      "description": "Opt-in fixed public TCP port mappings forwarded directly to the service",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_port", "container_port"],
+        "properties": {
+          "host_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Public host TCP port to listen on"
+          },
+          "container_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Target container TCP port"
+          },
+          "proxy_protocol": {
+            "type": "string",
+            "enum": ["off", "v2"],
+            "default": "off",
+            "description": "Optional HAProxy PROXY protocol v2 header to preserve client IP"
+          }
+        }
+      }
+    },
     "health_check": {
       "type": "object",
       "additionalProperties": false,
