@@ -202,6 +202,7 @@ if [ ! -f "$CADDY_UNIT" ]; then
   # the Caddyfile on first boot. No ExecReload: `caddy reload` needs a config
   # file, and reloading the Caddyfile would wipe Frost's routes.
   groupadd --system caddy 2>/dev/null || true
+  timer "Creating caddy user..."
   useradd --system --no-log-init --gid caddy --create-home --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy 2>/dev/null || true
 
   cat > "$CADDY_UNIT" << 'CADDY_SERVICE'

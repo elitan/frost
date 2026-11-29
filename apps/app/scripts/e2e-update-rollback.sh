@@ -244,8 +244,14 @@ for i in $(seq 1 600); do
 done
 
 echo ""
-echo "=== Waiting for service to stabilize after rollback ==="
-sleep 1
+echo "=== Waiting for frost-update.service to finish ==="
+for _ in $(seq 1 60); do
+  UPDATE_STATE=$(remote "systemctl is-active frost-update.service 2>/dev/null || true" | tr -d '[:space:]')
+  if [ "$UPDATE_STATE" != "activating" ] && [ "$UPDATE_STATE" != "active" ]; then
+    break
+  fi
+  sleep 0.5
+done
 
 echo ""
 echo "=== Verifying version unchanged ==="

@@ -316,23 +316,39 @@ jobs:
           key: bun-cache-linux-${{ matrix.arch }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-cache-linux-${{ matrix.arch }}-
+          save-always: true
 
       - uses: actions/cache@v4
         id: caddy-cache
         with:
           path: /tmp/ci-cache/caddy
           key: caddy-v2.10.2-cloudflare-v0.2.4-${{ matrix.arch }}
+          save-always: true
 
       - uses: actions/cache@v4
         id: activator-cache
         with:
           path: /tmp/ci-cache/activator.tar
           key: activator-v1-${{ matrix.arch }}-${{ hashFiles('apps/activator/**') }}
+          save-always: true
 
       - name: Prepare runner and ZFS pool
         run: |
           mkdir -p /tmp/bun-cache /tmp/ci-cache
           sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service >/dev/null 2>&1 || true
+
+          # Pre-configure Docker address pools once so install.sh skips restarting Docker
+          # and we can overlap base-image pulls with install.sh's Next.js build.
+          DOCKER_POOLS='[{"base":"10.0.0.0/8","size":24},{"base":"172.17.0.0/12","size":24},{"base":"192.168.0.0/16","size":24}]'
+          if [ ! -f /etc/docker/daemon.json ] || ! grep -q "default-address-pools" /etc/docker/daemon.json; then
+            if [ -f /etc/docker/daemon.json ]; then
+              sudo jq --argjson pools "$DOCKER_POOLS" '. + {"default-address-pools": $pools}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+              sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+            else
+              echo "{\"default-address-pools\": $DOCKER_POOLS}" | jq '.' | sudo tee /etc/docker/daemon.json >/dev/null
+            fi
+            sudo systemctl restart docker
+          fi
 
           # Restore cached Caddy binary before install.sh so caddyserver.com download is skipped
           if [ -f /tmp/ci-cache/caddy ]; then
@@ -375,13 +391,27 @@ jobs:
         id: install
         run: |
           BRANCH="${{ github.head_ref || github.ref_name }}"
+
+          # Overlap E2E base-image pulls with install.sh's CPU-bound Next.js build
+          PREPULL_PIDS=()
+          for img in nginx:alpine httpd:alpine postgres:17 postgres:17-alpine node:20-alpine mariadb:11 curlimages/curl; do
+            (
+              for attempt in 1 2 3; do
+                sudo docker image inspect "$img" >/dev/null 2>&1 && exit 0
+                sudo docker pull -q "$img" >/dev/null 2>&1 && exit 0
+                sleep 2
+              done
+            ) &
+            PREPULL_PIDS+=($!)
+          done
+
           sudo \
             FROST_BIND_HOST=0.0.0.0 \
             FROST_PUBLIC_IP="$E2E_PUBLIC_IP" \
             FROST_SKIP_TYPECHECK=1 \
-            FROST_SCALE_TO_ZERO_MINUTE_MS=8000 \
-            FROST_SCALE_TO_ZERO_INTERVAL_MS=1500 \
-            FROST_DATABASE_POLICY_INTERVAL_MS=1500 \
+            FROST_SCALE_TO_ZERO_MINUTE_MS=6000 \
+            FROST_SCALE_TO_ZERO_INTERVAL_MS=1000 \
+            FROST_DATABASE_POLICY_INTERVAL_MS=1000 \
             FROST_RECONCILE_INTERVAL_MS=2000 \
             FROST_ACTIVATOR_PREBUILT="$ACTIVATOR_PREBUILT" \
             BUN_INSTALL_CACHE_DIR=/tmp/bun-cache \
@@ -408,6 +438,10 @@ jobs:
                 cd "$dir" && git init -q -b main && git add -A && git commit -q -m "init"
               fi
             done'
+
+          for pid in "${PREPULL_PIDS[@]}"; do
+            wait "$pid" || true
+          done
 
       - name: Verify Frost is ready
         run: |
@@ -470,16 +504,19 @@ jobs:
           key: bun-cache-linux-${{ matrix.arch }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-cache-linux-${{ matrix.arch }}-
+          save-always: true
 
       - uses: actions/cache@v4
         with:
           path: /tmp/ci-cache/caddy
           key: caddy-v2.10.2-cloudflare-v0.2.4-${{ matrix.arch }}
+          save-always: true
 
       - uses: actions/cache@v4
         with:
           path: /tmp/ci-cache/activator.tar
           key: activator-v1-${{ matrix.arch }}-${{ hashFiles('apps/activator/**') }}
+          save-always: true
 
       - name: Get latest release tag
         id: release

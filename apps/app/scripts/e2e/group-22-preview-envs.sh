@@ -73,15 +73,16 @@ log "Environment name correct: $ENV_NAME"
 
 log "Verifying preview service does not inherit production variables by default..."
 PREVIEW_SERVICES=$(api "$BASE_URL/api/environments/$PREVIEW_ENV_ID/services")
+PREVIEW_SERVICE_ID=$(echo "$PREVIEW_SERVICES" | jq -r '.[] | select(.name == "preview-test") | .id')
 PREVIEW_SERVICE_ENV=$(echo "$PREVIEW_SERVICES" | jq -r '.[] | select(.name == "preview-test") | .envVars')
-[ -z "$PREVIEW_SERVICE_ENV" ] && fail "Preview service not found: $PREVIEW_SERVICES"
+[ -z "$PREVIEW_SERVICE_ID" ] && fail "Preview service not found: $PREVIEW_SERVICES"
 echo "$PREVIEW_SERVICE_ENV" | grep -q "PROD_SECRET" && fail "Preview service should not inherit production env vars. Got: $PREVIEW_SERVICE_ENV"
 log "Preview service has no production variables"
 
 log "Waiting for preview deployment..."
-PREVIEW_DEPLOYS=$(echo "$PR_OPENED_RESULT" | jq -r '.deployments[0]')
-[ -z "$PREVIEW_DEPLOYS" ] || [ "$PREVIEW_DEPLOYS" = "null" ] && fail "No deployment triggered"
-wait_for_deployment "$PREVIEW_DEPLOYS" 90 || fail "Preview deployment failed"
+PREVIEW_DEPLOY_ID=$(wait_for_service_deployment_id "$PREVIEW_SERVICE_ID" 30 0.5 || true)
+[ -z "$PREVIEW_DEPLOY_ID" ] || [ "$PREVIEW_DEPLOY_ID" = "null" ] && fail "No deployment triggered for preview service $PREVIEW_SERVICE_ID"
+wait_for_deployment "$PREVIEW_DEPLOY_ID" 90 || fail "Preview deployment failed"
 log "Preview deployment running"
 
 log "Testing PR synchronize updates environment name..."

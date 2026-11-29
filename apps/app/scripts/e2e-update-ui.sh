@@ -197,6 +197,16 @@ for i in $(seq 1 600); do
 done
 
 echo ""
+echo "=== Waiting for frost-update.service to finish ==="
+for _ in $(seq 1 60); do
+  UPDATE_STATE=$(remote "systemctl is-active frost-update.service 2>/dev/null || true" | tr -d '[:space:]')
+  if [ "$UPDATE_STATE" != "activating" ] && [ "$UPDATE_STATE" != "active" ]; then
+    break
+  fi
+  sleep 0.5
+done
+
+echo ""
 echo "=== Verifying code was updated ==="
 AFTER_COMMIT=$(remote "cd /opt/frost && git rev-parse HEAD")
 echo "Commit after update: $AFTER_COMMIT"

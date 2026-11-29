@@ -97,7 +97,7 @@ log "Test 3 passed"
 # --- Postgres as an app service, woken by a psql client ---
 log "Test 4: psql connection wakes a sleeping Postgres"
 DB_ID=$(require_field "$(api -X POST "$BASE_URL/api/environments/$ENV_ID/services" \
-  -d '{"name":"pg","deployType":"image","imageUrl":"postgres:17-alpine","containerPort":5432,"drainTimeout":0,"envVars":[{"key":"POSTGRES_PASSWORD","value":"e2e-pass"}]}')" '.id' "create pg") || fail "Create pg failed"
+  -d '{"name":"pg","deployType":"image","imageUrl":"postgres:17-alpine","containerPort":5432,"drainTimeout":0,"shutdownTimeout":3,"envVars":[{"key":"POSTGRES_PASSWORD","value":"e2e-pass"}]}')" '.id' "create pg") || fail "Create pg failed"
 deploy_and_wait "$DB_ID"
 DB_HOST="$(service_field "$DB_ID" '.hostname').frost.internal"
 sleep_and_expect_activator "$DB_ID"
