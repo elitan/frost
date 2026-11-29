@@ -13,6 +13,7 @@ import { newEnvironmentId, newProjectId } from "@/lib/id";
 import { cleanupProject, ProjectDeletionBlockedError } from "@/lib/lifecycle";
 import { listObjectStoragesByProject } from "@/lib/object-storage";
 import { getProjectResourceSummary } from "@/lib/project-resource-summary";
+import { getPreferredDomain } from "@/lib/service-url";
 import { USER_FACING_SERVICE_TYPES } from "@/lib/service-visibility";
 import { createService } from "@/lib/services";
 import { slugifyWithFallback } from "@/lib/slugify";
@@ -125,8 +126,28 @@ export const projects = {
 
         const repoUrl = services[0]?.repoUrl ?? null;
 
-        let runningUrl: string | null = null;
-        if (runningHostPort) {
+        const liveServiceIds = servicesWithDeployments
+          .filter(
+            (service) =>
+              service.runtimeStatus === "online" ||
+              service.runtimeStatus === "sleeping",
+          )
+          .map((service) => service.id);
+
+        const liveDomains =
+          liveServiceIds.length > 0
+            ? await db
+                .selectFrom("domains")
+                .select(["domain", "type", "dnsVerified", "isSystem"])
+                .where("serviceId", "in", liveServiceIds)
+                .orderBy("createdAt", "desc")
+                .execute()
+            : [];
+
+        const preferredDomain = getPreferredDomain(liveDomains);
+
+        let runningUrl: string | null = preferredDomain?.domain ?? null;
+        if (!runningUrl && runningHostPort) {
           runningUrl = domain
             ? `${domain}:${runningHostPort}`
             : `localhost:${runningHostPort}`;
