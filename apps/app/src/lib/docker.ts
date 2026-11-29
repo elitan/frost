@@ -1,5 +1,5 @@
 import { exec, spawn } from "node:child_process";
-import { createConnection } from "node:net";
+import { createConnection, isIP } from "node:net";
 import { relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -828,6 +828,98 @@ export async function networkExists(name: string): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+export function parseNetworkGatewayOutput(stdout: string): string | null {
+  const ips = stdout
+    .trim()
+    .split(/\s+/)
+    .filter((token) => isIP(token) !== 0);
+  return ips.find((ip) => isIP(ip) === 4) ?? ips[0] ?? null;
+}
+
+export async function getNetworkGatewayIp(
+  name: string,
+): Promise<string | null> {
+  try {
+    const { stdout } = await execAsync(
+      `docker network inspect ${shellEscape(name)} --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}'`,
+    );
+    return parseNetworkGatewayOutput(stdout);
+  } catch {
+    return null;
+  }
+}
+
+export interface ContainerNetworkEndpoint {
+  running: boolean;
+  pid: number | null;
+  containerIp: string | null;
+  gatewayIp: string | null;
+}
+
+export function parseContainerNetworkEndpoint(
+  stdout: string,
+  preferredNetwork?: string,
+): ContainerNetworkEndpoint | null {
+  let parsed: {
+    running?: unknown;
+    pid?: unknown;
+    networks?: Record<string, { Gateway?: unknown; IPAddress?: unknown }>;
+  };
+  try {
+    parsed = JSON.parse(stdout.trim());
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const running = parsed.running === true;
+  const pid =
+    running &&
+    typeof parsed.pid === "number" &&
+    Number.isInteger(parsed.pid) &&
+    parsed.pid > 0
+      ? parsed.pid
+      : null;
+
+  const nets =
+    parsed.networks && typeof parsed.networks === "object"
+      ? parsed.networks
+      : {};
+  const validIp = (v: unknown) =>
+    typeof v === "string" && isIP(v) !== 0 ? v : null;
+  const chosen =
+    (preferredNetwork ? nets[preferredNetwork] : undefined) ??
+    Object.values(nets).find(
+      (n) => validIp(n?.Gateway) || validIp(n?.IPAddress),
+    ) ??
+    Object.values(nets)[0];
+
+  return {
+    running,
+    pid,
+    containerIp: validIp(chosen?.IPAddress),
+    gatewayIp: validIp(chosen?.Gateway),
+  };
+}
+
+export async function inspectContainerNetworkEndpoint(
+  containerId: string,
+  preferredNetwork?: string,
+): Promise<ContainerNetworkEndpoint | null> {
+  try {
+    const format =
+      '{"running":{{.State.Running}},"pid":{{.State.Pid}},"networks":{{json .NetworkSettings.Networks}}}';
+    const { stdout } = await execAsync(
+      `docker inspect --format ${shellEscape(format)} ${shellEscape(containerId)}`,
+    );
+    return parseContainerNetworkEndpoint(stdout, preferredNetwork);
+  } catch {
+    return null;
   }
 }
 

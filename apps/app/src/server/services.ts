@@ -11,6 +11,7 @@ import { syncCaddyConfig } from "@/lib/domains";
 import { cleanupService } from "@/lib/lifecycle";
 import {
   addServicePublicPort,
+  diagnoseServicePublicPort,
   hasServicePublicPorts,
   listServicePublicPortsWithStatus,
   removeServicePublicPort,
@@ -588,6 +589,35 @@ export const services = {
 
     return { success: true };
   }),
+
+  diagnosePublicPort: os.services.diagnosePublicPort.handler(
+    async ({ input }) => {
+      const service = await db
+        .selectFrom("services")
+        .select(["id", "serviceType"])
+        .where("id", "=", input.serviceId)
+        .executeTakeFirst();
+
+      if (!service) {
+        throw new ORPCError("NOT_FOUND", { message: "Service not found" });
+      }
+      assertUserService(service);
+
+      const result = await diagnoseServicePublicPort(
+        input.serviceId,
+        input.portId,
+        {
+          mode: input.mode,
+          servername: input.servername,
+        },
+      );
+      if (!result) {
+        throw new ORPCError("NOT_FOUND", { message: "Public port not found" });
+      }
+
+      return result;
+    },
+  ),
 
   createBatch: os.services.createBatch.handler(async ({ input }) => {
     const environment = await db

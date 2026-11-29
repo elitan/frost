@@ -15,6 +15,7 @@ import {
 import { runMigrations } from "./migrate";
 import {
   addServicePublicPort,
+  diagnoseServicePublicPort,
   listServicePublicPortsWithStatus,
   reconcileServicePublicPorts,
   removeServicePublicPort,
@@ -458,6 +459,188 @@ describe.skipIf(!dockerAvailable)(
         "220 stalwart-v2.test ESMTP",
       );
       expect(await readTlsGreeting(hostPortSmtps)).toBe("220 smtps-v2.test");
+    }, 30_000);
+
+    test("diagnoses backend rejecting Frost gateway while working on container loopback", async () => {
+      runMigrations();
+
+      const now = Date.now();
+      const diagServiceId = newServiceId();
+      await db
+        .insertInto("services")
+        .values({
+          id: diagServiceId,
+          environmentId: envId,
+          name: `stalwart-diag-${now}`,
+          hostname: `stalwart-diag-${now}`,
+          deployType: "image",
+          imageUrl: "node:22-slim",
+          containerPort: 8080,
+          createdAt: now,
+        })
+        .execute();
+
+      // Simulates a Stalwart-like backend that banned Frost's Docker gateway IP:
+      // accepts TLS on container loopback and container self-IP, but immediately
+      // closes connections from any other peer (such as Frost's Docker gateway).
+      const GATEWAY_BLOCKING_SERVER_JS = `
+const http = require('http');
+const net = require('net');
+const os = require('os');
+const tls = require('tls');
+
+const key = Buffer.from(process.env.TLS_KEY_B64, 'base64');
+const cert = Buffer.from(process.env.TLS_CERT_B64, 'base64');
+
+const ownIps = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+for (const ifaces of Object.values(os.networkInterfaces())) {
+  for (const iface of ifaces || []) {
+    ownIps.add(iface.address);
+    ownIps.add('::ffff:' + iface.address);
+  }
+}
+
+const tlsCtx = tls.createSecureContext({ key, cert });
+
+// Port 4650: rejects gateway (early close before TLS handshake), allows container loopback & own IP
+net.createServer((raw) => {
+  const peer = raw.remoteAddress || '';
+  if (!ownIps.has(peer)) {
+    raw.destroy();
+    return;
+  }
+  const tlsSock = new tls.TLSSocket(raw, { isServer: true, secureContext: tlsCtx });
+  tlsSock.on('error', () => {});
+  tlsSock.once('secure', () => {
+    tlsSock.end('220 loopback-ok.test\\r\\n');
+  });
+}).listen(4650, '0.0.0.0');
+
+// Port 9930: healthy TLS listener accepting all peers
+tls.createServer({ key, cert }, (s) => {
+  s.end('* OK healthy-tls.test\\r\\n');
+}).listen(9930, '0.0.0.0');
+
+http.createServer((req, res) => { res.end('ok'); }).listen(8080, '0.0.0.0');
+`;
+
+      const hostPortBlocked = await getFreePort();
+      const hostPortHealthy = await getFreePort();
+
+      const pBlocked = await addServicePublicPort(diagServiceId, {
+        hostPort: hostPortBlocked,
+        containerPort: 4650,
+      });
+      const pHealthy = await addServicePublicPort(diagServiceId, {
+        hostPort: hostPortHealthy,
+        containerPort: 9930,
+      });
+
+      const tried = new Set<number>([hostPortBlocked, hostPortHealthy]);
+      const alloc = async () => {
+        const p = await getAvailablePort(15000, 19000, tried);
+        tried.add(p);
+        return p;
+      };
+      const httpPort = await alloc();
+      const blockedUpstream = await alloc();
+      const healthyUpstream = await alloc();
+      const containerName = `frost-test-stalwart-diag-${now}`;
+      containersToCleanup.push(containerName);
+
+      const tlsMaterial = generateSelfSignedCert();
+      const runRes = await runContainer({
+        imageName: "node:22-slim",
+        name: containerName,
+        hostPort: httpPort,
+        containerPort: 8080,
+        portBinding: "loopback",
+        extraPorts: [
+          {
+            hostPort: blockedUpstream,
+            containerPort: 4650,
+            portBinding: "loopback",
+          },
+          {
+            hostPort: healthyUpstream,
+            containerPort: 9930,
+            portBinding: "loopback",
+          },
+        ],
+        envVars: {
+          TLS_KEY_B64: Buffer.from(tlsMaterial.key).toString("base64"),
+          TLS_CERT_B64: Buffer.from(tlsMaterial.cert).toString("base64"),
+        },
+        command: ["node", "-e", GATEWAY_BLOCKING_SERVER_JS],
+      });
+      expect(runRes.success).toBe(true);
+      await waitForHttpReady(httpPort);
+
+      const depId = newDeploymentId();
+      await db
+        .insertInto("deployments")
+        .values({
+          id: depId,
+          environmentId: envId,
+          serviceId: diagServiceId,
+          commitSha: "diag",
+          status: "running",
+          containerId: runRes.containerId,
+          hostPort: httpPort,
+          containerPort: 8080,
+          createdAt: now,
+        })
+        .execute();
+      await db
+        .insertInto("replicas")
+        .values({
+          id: newReplicaId(),
+          deploymentId: depId,
+          replicaIndex: 0,
+          containerId: runRes.containerId,
+          hostPort: httpPort,
+          portMappings: serializeReplicaPortMappings({
+            4650: blockedUpstream,
+            9930: healthyUpstream,
+          }),
+          status: "running",
+        })
+        .execute();
+      await db
+        .updateTable("services")
+        .set({ currentDeploymentId: depId })
+        .where("id", "=", diagServiceId)
+        .execute();
+
+      try {
+        await reconcileServicePublicPorts(diagServiceId, { listenRetries: 1 });
+
+        const blockedDiag = await diagnoseServicePublicPort(
+          diagServiceId,
+          pBlocked.id,
+          { mode: "tls" },
+        );
+        expect(blockedDiag?.gatewayListening).toBe(true);
+        expect(blockedDiag?.publishedRoute?.outcome).toBe("early_close");
+        expect(blockedDiag?.containerLoopback?.outcome).toBe("tls_ok");
+        expect(blockedDiag?.verdict).toBe("gateway_rejected");
+        expect(blockedDiag?.gatewayIp).toBeTruthy();
+        expect(blockedDiag?.failedConnection).toContain(
+          blockedDiag?.gatewayIp ?? "",
+        );
+
+        const healthyDiag = await diagnoseServicePublicPort(
+          diagServiceId,
+          pHealthy.id,
+          { mode: "tls" },
+        );
+        expect(healthyDiag?.gatewayListening).toBe(true);
+        expect(healthyDiag?.publishedRoute?.outcome).toBe("tls_ok");
+        expect(healthyDiag?.verdict).toBe("healthy");
+        expect(healthyDiag?.failedConnection).toBeNull();
+      } finally {
+        await stopServicePublicPortGateways(diagServiceId);
+      }
     }, 30_000);
   },
 );

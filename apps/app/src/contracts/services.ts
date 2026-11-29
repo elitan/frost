@@ -25,6 +25,44 @@ const volumeInfoSchema = z.object({
 const servicePublicPortWithStatusSchema = servicePublicPortsSchema.extend({
   active: z.boolean(),
   redeployRequired: z.boolean(),
+  gatewayIp: z.string().nullable().optional(),
+});
+
+const endpointProbeResultSchema = z.object({
+  target: z.string(),
+  outcome: z.enum([
+    "tls_ok",
+    "responded",
+    "open",
+    "early_close",
+    "refused",
+    "failed",
+    "unavailable",
+  ]),
+  latencyMs: z.number(),
+  detail: z.string(),
+});
+
+const publicPortDiagnosticResultSchema = z.object({
+  portId: z.string(),
+  hostPort: z.number().int(),
+  containerPort: z.number().int(),
+  proxyProtocol: servicePublicPortProxyProtocolSchema,
+  probeMode: z.enum(["tcp", "tls"]),
+  gatewayListening: z.boolean(),
+  gatewayIp: z.string().nullable(),
+  publishedRoute: endpointProbeResultSchema.nullable(),
+  containerLoopback: endpointProbeResultSchema.nullable(),
+  verdict: z.enum([
+    "healthy",
+    "open_no_banner",
+    "gateway_rejected",
+    "backend_failed",
+    "listener_inactive",
+  ]),
+  summary: z.string(),
+  failedConnection: z.string().nullable(),
+  guidance: z.array(z.string()),
 });
 
 export const servicesContract = {
@@ -172,6 +210,21 @@ export const servicesContract = {
     })
     .input(z.object({ serviceId: z.string(), portId: z.string() }))
     .output(z.object({ success: z.boolean() })),
+
+  diagnosePublicPort: oc
+    .route({
+      method: "POST",
+      path: "/services/{serviceId}/public-ports/{portId}/diagnose",
+    })
+    .input(
+      z.object({
+        serviceId: z.string(),
+        portId: z.string(),
+        mode: z.enum(["auto", "tcp", "tls"]).default("auto"),
+        servername: z.string().max(255).optional(),
+      }),
+    )
+    .output(publicPortDiagnosticResultSchema),
 
   createBatch: oc
     .route({
