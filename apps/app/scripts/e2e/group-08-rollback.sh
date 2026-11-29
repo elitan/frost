@@ -29,9 +29,18 @@ log "Second deployment: $DEPLOY_B_ID"
 wait_for_deployment "$DEPLOY_B_ID" || fail "Second deployment failed"
 
 log "Verifying snapshot data..."
-DEPLOY_B_DATA=$(api "$BASE_URL/api/deployments/$DEPLOY_B_ID")
-IMAGE_NAME=$(json_get "$DEPLOY_B_DATA" '.imageName')
-ROLLBACK_ELIGIBLE=$(json_get "$DEPLOY_B_DATA" '.rollbackEligible')
+DEPLOY_B_DATA=""
+IMAGE_NAME=""
+ROLLBACK_ELIGIBLE=""
+for _ in $(seq 1 20); do
+  DEPLOY_B_DATA=$(api "$BASE_URL/api/deployments/$DEPLOY_B_ID")
+  IMAGE_NAME=$(json_get "$DEPLOY_B_DATA" '.imageName')
+  ROLLBACK_ELIGIBLE=$(json_get "$DEPLOY_B_DATA" '.rollbackEligible')
+  if [ "$ROLLBACK_ELIGIBLE" = "1" ] || [ "$ROLLBACK_ELIGIBLE" = "true" ]; then
+    break
+  fi
+  sleep 0.25
+done
 
 [ "$IMAGE_NAME" = "null" ] || [ -z "$IMAGE_NAME" ] && fail "Deployment should have imageName. Data: $DEPLOY_B_DATA"
 [ "$ROLLBACK_ELIGIBLE" != "1" ] && [ "$ROLLBACK_ELIGIBLE" != "true" ] && fail "Deployment should be rollback-eligible"

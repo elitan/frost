@@ -36,13 +36,13 @@ async function createBucketWithRetry(
   bucket: string,
 ): Promise<{ id: string }> {
   let lastError: unknown = null;
-  for (let attempt = 1; attempt <= 30; attempt += 1) {
+  for (let attempt = 1; attempt <= 120; attempt += 1) {
     try {
       return await createGarageBucket(containerName, bucket);
     } catch (error) {
       lastError = error;
       await new Promise(function wait(resolve) {
-        setTimeout(resolve, 1000);
+        setTimeout(resolve, 250);
       });
     }
   }

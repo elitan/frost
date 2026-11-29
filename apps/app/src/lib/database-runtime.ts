@@ -72,6 +72,7 @@ import {
   resolvePostgresStorageMountPath,
   swapPostgresStorageFromStaged,
 } from "./postgres-branching/postgres-branch-runtime";
+import { scaleToZeroMinutesToSeconds } from "./scale-to-zero-timing";
 import type {
   ServiceAttentionStatus,
   ServiceRuntimeStatus,
@@ -778,7 +779,6 @@ async function createTargetRuntime(input: {
       ? input.cpuLimit
       : (input.templateRef?.cpuLimit ?? null);
   const triedPorts = new Set<number>(input.excludedHostPorts);
-  const hostPortsToTry: number[] = [];
 
   await stopContainer(containerName);
 
@@ -824,18 +824,15 @@ async function createTargetRuntime(input: {
         MYSQL_ROOT_PASSWORD: randomSecret(),
       };
 
-  if (input.fixedHostPort !== undefined) {
-    hostPortsToTry.push(input.fixedHostPort);
-  } else {
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      const hostPort = await getAvailablePort(10000, 20000, triedPorts);
-      triedPorts.add(hostPort);
-      hostPortsToTry.push(hostPort);
-    }
-  }
+  const maxPortAttempts = input.fixedHostPort !== undefined ? 1 : 12;
 
   let lastPortConflictError = "";
-  for (const hostPort of hostPortsToTry) {
+  for (let attempt = 0; attempt < maxPortAttempts; attempt += 1) {
+    const hostPort =
+      input.fixedHostPort !== undefined
+        ? input.fixedHostPort
+        : await getAvailablePort(10000, 20000, triedPorts);
+    triedPorts.add(hostPort);
     const runResult = await runContainer({
       imageName: image,
       hostPort,
@@ -2126,7 +2123,7 @@ export async function sleepIdleDatabaseTargetUnlocked(input: {
     return true;
   }
 
-  const minIdleSeconds = target.scaleToZeroMinutes * 60;
+  const minIdleSeconds = scaleToZeroMinutesToSeconds(target.scaleToZeroMinutes);
   const providerRef = parseProviderRef(target.providerRefJson);
   const status = await controlDatabaseProxy(target.id, "status");
   if (!status.ok) {

@@ -36,10 +36,38 @@ wait_status() {
   local WANT=$1 TRIES=$2
   for _ in $(seq 1 "$TRIES"); do
     [ "$(status)" = "$WANT" ] && return 0
-    sleep 2
+    sleep 1
   done
   return 1
 }
+
+SCALE_MINUTE_MS=$(get_server_env_value FROST_SCALE_TO_ZERO_MINUTE_MS)
+if ! [[ "$SCALE_MINUTE_MS" =~ ^[0-9]+$ ]] || [ "$SCALE_MINUTE_MS" -lt 1000 ]; then
+  SCALE_MINUTE_MS=60000
+fi
+MINUTE_SEC=$(( (SCALE_MINUTE_MS + 999) / 1000 ))
+
+POLICY_INTERVAL_MS=$(get_server_env_value FROST_DATABASE_POLICY_INTERVAL_MS)
+if ! [[ "$POLICY_INTERVAL_MS" =~ ^[0-9]+$ ]] || [ "$POLICY_INTERVAL_MS" -lt 1000 ]; then
+  POLICY_INTERVAL_MS=60000
+fi
+POLICY_INTERVAL_SEC=$(( (POLICY_INTERVAL_MS + 999) / 1000 ))
+
+KEEPALIVE_SLEEP=$(( MINUTE_SEC / 4 ))
+[ "$KEEPALIVE_SLEEP" -lt 2 ] && KEEPALIVE_SLEEP=2
+[ "$KEEPALIVE_SLEEP" -gt 14 ] && KEEPALIVE_SLEEP=14
+if [ "$MINUTE_SEC" -lt 20 ]; then
+  KEEPALIVE_STEPS=4
+else
+  KEEPALIVE_STEPS=6
+fi
+
+if [ "$POLICY_INTERVAL_SEC" -lt 20 ]; then
+  TXN_SLEEP=$(( MINUTE_SEC + POLICY_INTERVAL_SEC + 3 ))
+else
+  TXN_SLEEP=$(( MINUTE_SEC + 20 ))
+fi
+log "Timing config: minute=${MINUTE_SEC}s, policy_tick=${POLICY_INTERVAL_SEC}s, keepalive_sleep=${KEEPALIVE_SLEEP}s, txn_sleep=${TXN_SLEEP}s"
 
 log "Enabling scale to zero on main"
 api -X PATCH "$BASE_URL/api/databases/$DB_ID/branches/$MAIN_ID" -d '{"scaleToZeroMinutes":1}' > /dev/null \
@@ -68,9 +96,9 @@ log "Test 1: internal TLS connection through the proxy"
 log "Test 1 passed"
 
 log "Test 2: steady short-lived internal connections keep it awake (no idle sessions left)"
-for _ in $(seq 1 6); do
+for _ in $(seq 1 "$KEEPALIVE_STEPS"); do
   psql_internal "select 1" > /dev/null || fail "Internal query failed"
-  sleep 14
+  sleep "$KEEPALIVE_SLEEP"
 done
 [ "$(status)" = "active" ] || fail "Slept while used by short-lived internal connections"
 log "Test 2 passed"
@@ -78,7 +106,7 @@ log "Test 2 passed"
 log "Test 3: an open transaction keeps it awake"
 TXN=$(open_session)
 session_send "$TXN" "begin; select 'txn-open';"
-sleep 80
+sleep "$TXN_SLEEP"
 [ "$(status)" = "active" ] || fail "Slept with a transaction open"
 session_send "$TXN" "commit; select 'txn-done';"
 sleep 1
@@ -89,7 +117,7 @@ log "Test 3 passed"
 log "Test 4: sleeps under an idle session"
 IDLE=$(open_session)
 session_send "$IDLE" "select 'warm';"
-wait_status stopped 120 || fail "Did not sleep under an idle session (status $(status))"
+wait_status stopped 240 || fail "Did not sleep under an idle session (status $(status))"
 [ "$(remote "docker inspect -f '{{.State.Running}}' $PROXY")" = "true" ] || fail "Proxy gone after sleep"
 log "Test 4 passed"
 

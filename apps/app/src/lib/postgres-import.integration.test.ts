@@ -51,7 +51,7 @@ async function startSourcePostgres(): Promise<number> {
 }
 
 async function waitForSourceReady(): Promise<void> {
-  for (let attempt = 1; attempt <= 60; attempt += 1) {
+  for (let attempt = 1; attempt <= 240; attempt += 1) {
     try {
       await execAsync(
         `docker exec ${SOURCE_CONTAINER} pg_isready -h 127.0.0.1 -U source -d source_app`,
@@ -59,7 +59,7 @@ async function waitForSourceReady(): Promise<void> {
       return;
     } catch {
       await new Promise(function wait(resolve) {
-        setTimeout(resolve, 1000);
+        setTimeout(resolve, 250);
       });
     }
   }
@@ -92,13 +92,13 @@ async function waitForImportJobStage(input: {
   jobId: string;
   expectedStage: "completed" | "failed";
 }): Promise<Awaited<ReturnType<typeof getDatabaseImportJob>>> {
-  for (let attempt = 1; attempt <= 120; attempt += 1) {
+  for (let attempt = 1; attempt <= 480; attempt += 1) {
     const job = await getDatabaseImportJob(input.jobId);
     if (job.stage === input.expectedStage || job.stage === "failed") {
       return job;
     }
     await new Promise(function wait(resolve) {
-      setTimeout(resolve, 1000);
+      setTimeout(resolve, 250);
     });
   }
 

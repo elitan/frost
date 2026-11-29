@@ -28,14 +28,14 @@ service_field() {
 
 wait_for_runtime_status() {
   local EXPECTED=$1
-  local MAX=${2:-30}
+  local MAX=${2:-60}
   local STATUS=""
   for _ in $(seq 1 "$MAX"); do
     STATUS=$(service_field '.runtimeStatus')
     if [ "$STATUS" = "$EXPECTED" ]; then
       return 0
     fi
-    sleep 2
+    sleep 1
   done
   echo "  runtimeStatus stayed '$STATUS', expected '$EXPECTED'" >&2
   return 1
@@ -87,7 +87,12 @@ log "Test 2 passed"
 
 # --- Test 3: the deployment reconciler leaves a sleeping service alone ---
 log "Test 3: reconciler keeps the sleeping deployment"
-sleep 20
+RECONCILE_MS=$(get_server_env_value FROST_RECONCILE_INTERVAL_MS)
+if ! [[ "$RECONCILE_MS" =~ ^[0-9]+$ ]] || [ "$RECONCILE_MS" -lt 1000 ]; then
+  RECONCILE_MS=15000
+fi
+RECONCILE_WAIT_SEC=$(( (RECONCILE_MS + 999) / 1000 + 3 ))
+sleep "$RECONCILE_WAIT_SEC"
 [ "$(json_get "$(api "$BASE_URL/api/deployments/$DEPLOY_ID")" '.status')" = "running" ] || fail "Reconciler marked the sleeping deployment stopped"
 [ "$(service_field '.currentDeploymentId')" = "$DEPLOY_ID" ] || fail "Sleeping service lost its current deployment"
 [ "$(container_state "$CONTAINER_ID")" = "exited" ] || fail "Container should still be stopped"
@@ -116,8 +121,16 @@ log "Test 5 passed"
 
 # --- Test 6: an idle service sleeps on its own ---
 log "Test 6: sleeps after 1 idle minute"
-wait_for_runtime_status "sleeping" 90 || fail "Service did not scale to zero when idle"
-[ "$(container_state "$CONTAINER_ID")" = "exited" ] || fail "Idle container not stopped"
+wait_for_runtime_status "sleeping" 180 || fail "Service did not scale to zero when idle"
+CONTAINER_EXITED=0
+for _ in $(seq 1 40); do
+  if [ "$(container_state "$CONTAINER_ID")" = "exited" ]; then
+    CONTAINER_EXITED=1
+    break
+  fi
+  sleep 0.25
+done
+[ "$CONTAINER_EXITED" = "1" ] || fail "Idle container not stopped (state=$(container_state "$CONTAINER_ID"))"
 log "Test 6 passed"
 
 # --- Test 7: wake via API ---

@@ -97,9 +97,20 @@ log "Test 3 passed"
 # --- Postgres as an app service, woken by a psql client ---
 log "Test 4: psql connection wakes a sleeping Postgres"
 DB_ID=$(require_field "$(api -X POST "$BASE_URL/api/environments/$ENV_ID/services" \
-  -d '{"name":"pg","deployType":"image","imageUrl":"postgres:17-alpine","containerPort":5432,"drainTimeout":0,"envVars":[{"key":"POSTGRES_PASSWORD","value":"e2e-pass"}]}')" '.id' "create pg") || fail "Create pg failed"
+  -d '{"name":"pg","deployType":"image","imageUrl":"postgres:17-alpine","containerPort":5432,"drainTimeout":0,"shutdownTimeout":10,"envVars":[{"key":"POSTGRES_PASSWORD","value":"e2e-pass"}]}')" '.id' "create pg") || fail "Create pg failed"
 deploy_and_wait "$DB_ID"
 DB_HOST="$(service_field "$DB_ID" '.hostname').frost.internal"
+# Wait for initdb to complete so SIGTERM shuts Postgres down cleanly rather than
+# hitting crash recovery on wake.
+PG_READY=0
+for _ in $(seq 1 30); do
+  if [ "$(remote "docker run --rm --network $NET -e PGPASSWORD=e2e-pass -e PGCONNECT_TIMEOUT=5 postgres:17-alpine psql -h $DB_HOST -U postgres -tAc 'select 1'" 2>/dev/null | tr -d '[:space:]')" = "1" ]; then
+    PG_READY=1
+    break
+  fi
+  sleep 0.5
+done
+[ "$PG_READY" = "1" ] || fail "Postgres did not finish initialization before sleep"
 sleep_and_expect_activator "$DB_ID"
 ANSWER=$(remote "docker run --rm --network $NET -e PGPASSWORD=e2e-pass -e PGCONNECT_TIMEOUT=90 postgres:17-alpine psql -h $DB_HOST -U postgres -tAc 'select 40 + 2'" 2>&1 || true)
 [ "$(echo "$ANSWER" | tr -d '[:space:]')" = "42" ] || fail "psql through activator failed: $ANSWER"

@@ -118,7 +118,7 @@ DEV_GATEWAY_ENABLED=$(json_get "$DEV_RUNTIME_AFTER" '.gatewayEnabled')
 log "Scale-to-zero enabled on stable host port: $DEV_HOST_PORT_AFTER"
 
 log "Waiting for idle auto-stop..."
-DEV_STATUS=$(wait_for_branch_status "$DEV_TARGET_ID" "stopped" 36 5 || true)
+DEV_STATUS=$(wait_for_branch_status "$DEV_TARGET_ID" "stopped" 180 1 || true)
 [ "$DEV_STATUS" = "stopped" ] || fail "Expected branch to auto-stop, last status: $DEV_STATUS"
 log "Branch auto-stopped after idle timeout"
 
@@ -146,14 +146,14 @@ remote "FROST_DB_PATH=\"$FROST_DATA_DIR/frost.db\" TTL_CREATED_AT=\"$TTL_CREATED
 
 log "Waiting for TTL auto-delete..."
 TTL_EXISTS="$TTL_TARGET_ID"
-for _ in $(seq 1 36); do
+for _ in $(seq 1 180); do
   TARGETS_NOW=$(api "$BASE_URL/api/databases/$DB_ID/targets")
   TTL_EXISTS=$(json_get "$TARGETS_NOW" '.[] | select(.id == "'"$TTL_TARGET_ID"'") | .id')
   if [ -z "$TTL_EXISTS" ] || [ "$TTL_EXISTS" = "null" ]; then
     TTL_EXISTS=""
     break
   fi
-  sleep 5
+  sleep 1
 done
 [ -z "$TTL_EXISTS" ] || fail "Expected TTL target to be auto-deleted"
 log "TTL auto-delete verified"

@@ -30,6 +30,12 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - uses: actions/cache@v4
+        with:
+          path: apps/app/tsconfig.tsbuildinfo
+          key: tsbuildinfo-${{ hashFiles('bun.lock', 'apps/app/tsconfig.json', 'apps/app/src/**/*.ts', 'apps/app/src/**/*.tsx') }}
+          restore-keys: |
+            tsbuildinfo-
       - name: Install dependencies
         run: |
           for attempt in 1 2 3; do
@@ -71,7 +77,7 @@ jobs:
           bun-version: latest
       - run: bun run migrations:check
 
-  test:
+  test-unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -88,15 +94,100 @@ jobs:
           done
           echo "bun install failed after 3 attempts"
           exit 1
+      - name: Verify all integration test files are mapped in CI
+        run: |
+          MAPPED="
+          src/lib/cleanup.integration.test.ts
+          src/lib/docker.integration.test.ts
+          src/lib/deployer.integration.test.ts
+          src/lib/service-public-ports.integration.test.ts
+          src/lib/wildcard-switch.integration.test.ts
+          src/lib/database-runtime.integration.test.ts
+          src/lib/postgres-import.integration.test.ts
+          src/lib/postgres-backup-s3.integration.test.ts
+          src/lib/postgres-backup-runner.integration.test.ts
+          src/lib/database-target-proxy.integration.test.ts
+          "
+          MISSING=0
+          while IFS= read -r file; do
+            if ! echo "$MAPPED" | grep -Fxq "$file"; then
+              echo "Error: unmapped integration test file: apps/app/$file (add it to test-integration matrix in .github/workflows/ci.yml)"
+              MISSING=1
+            fi
+          done < <(cd apps/app && find src -name '*.integration.test.ts' | sort)
+          exit "$MISSING"
       - name: Setup database
         run: bun run migrate
         env:
           NODE_ENV: development
-      - run: bun run test
+      - name: Run unit tests
+        run: |
+          cd apps/app
+          mapfile -t UNIT_FILES < <(find src \( -name '*.test.ts' -o -name '*.test.tsx' \) ! -name '*.integration.test.ts' | sort)
+          bun test "${UNIT_FILES[@]}"
+
+  test-integration:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: docker
+            images: "nginx:alpine node:20-alpine"
+            files: "src/lib/cleanup.integration.test.ts src/lib/docker.integration.test.ts src/lib/deployer.integration.test.ts"
+          - name: postgres
+            images: "postgres:17 postgres:17-alpine"
+            files: "src/lib/database-runtime.integration.test.ts src/lib/postgres-import.integration.test.ts"
+          - name: services
+            images: "dxflrs/garage:v2.3.0 postgres:17-alpine caddy:2.10.2-alpine nginx:alpine"
+            files: "src/lib/service-public-ports.integration.test.ts src/lib/wildcard-switch.integration.test.ts src/lib/postgres-backup-s3.integration.test.ts src/lib/postgres-backup-runner.integration.test.ts src/lib/database-target-proxy.integration.test.ts"
+    name: test-integration (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Pre-pull Docker images & install dependencies in parallel
+        env:
+          PREPULL_IMAGES: ${{ matrix.images }}
+        run: |
+          PULL_PIDS=()
+          for img in $PREPULL_IMAGES; do
+            (
+              for attempt in 1 2 3; do
+                docker pull -q "$img" >/dev/null 2>&1 && exit 0
+                sleep 2
+              done
+              echo "Warning: pre-pull failed for $img" >&2
+            ) &
+            PULL_PIDS+=($!)
+          done
+
+          INSTALL_OK=0
+          for attempt in 1 2 3; do
+            if bun install --frozen-lockfile; then
+              INSTALL_OK=1
+              break
+            fi
+            echo "bun install failed (attempt $attempt/3), retrying..."
+            rm -rf node_modules apps/app/node_modules ~/.bun/install/cache
+            sleep 2
+          done
+          if [ "$INSTALL_OK" -ne 1 ]; then
+            echo "bun install failed after 3 attempts"
+            exit 1
+          fi
+
+          NODE_ENV=development bun run migrate
+
+          for pid in "${PULL_PIDS[@]}"; do
+            wait "$pid" || true
+          done
+      - name: Run integration tests (${{ matrix.name }})
+        run: cd apps/app && bun test ${{ matrix.files }}
 
   build:
     runs-on: ubuntu-latest
-    needs: [typecheck, lint, migrations, test]
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -113,6 +204,8 @@ jobs:
           echo "bun install failed after 3 attempts"
           exit 1
       - name: Build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
         run: |
           for attempt in 1 2 3; do
             if bun run build; then exit 0; fi
@@ -128,24 +221,34 @@ jobs:
     outputs:
       upgrade: ${{ steps.filter.outputs.upgrade }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
       - name: Detect upgrade-relevant changes
         id: filter
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
           BEFORE: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
           if [ "$EVENT" = "schedule" ] || [ "$EVENT" = "workflow_dispatch" ]; then
             echo "upgrade=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if [ "$EVENT" = "pull_request" ]; then BASE="$BASE_SHA"; else BASE="$BEFORE"; fi
-          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             echo "upgrade=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          CHANGED=$(git diff --name-only "$BASE" "$GITHUB_SHA")
+          COMPARE_JSON=$(gh api "repos/${REPO}/compare/${BASE}...${HEAD_SHA}" 2>/dev/null || echo "")
+          if [ -z "$COMPARE_JSON" ]; then
+            echo "Compare API unavailable, defaulting upgrade=true"
+            echo "upgrade=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          FILE_COUNT=$(echo "$COMPARE_JSON" | jq '.files | length')
+          if [ "$FILE_COUNT" -ge 300 ]; then
+            echo "Too many changed files ($FILE_COUNT), defaulting upgrade=true"
+            echo "upgrade=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          CHANGED=$(echo "$COMPARE_JSON" | jq -r '.files[].filename')
           echo "$CHANGED"
           if echo "$CHANGED" | grep -Eq '^(install\.sh|update\.sh|apps/app/schema/|apps/app/src/lib/(migrate|updater|update-|frost-db-)|apps/app/src/server/updates\.ts|apps/app/src/instrumentation\.ts|apps/app/scripts/(e2e-upgrade|e2e-update)|\.github/workflows/(ci|release)\.yml)'; then
             echo "upgrade=true" >> "$GITHUB_OUTPUT"
@@ -153,11 +256,9 @@ jobs:
             echo "upgrade=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # Full e2e on GitHub-hosted runners (free for public repos). The harness
-  # treats the runner as the "server" and reaches it over SSH on 127.0.0.1.
+  # Full e2e on GitHub-hosted runners (free for public repos).
   e2e-runner:
-    needs: [build]
-    timeout-minutes: 40
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -171,29 +272,137 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Prepare runner as a fresh server
-        run: |
-          sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service >/dev/null 2>&1 || true
-          sudo apt-get -o DPkg::Lock::Timeout=600 install -y -qq openssh-server >/dev/null
-          ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 -q
-          sudo mkdir -p /root/.ssh
-          sudo cp ~/.ssh/id_ed25519.pub /root/.ssh/authorized_keys
-          sudo chmod 700 /root/.ssh && sudo chmod 600 /root/.ssh/authorized_keys
-          sudo systemctl restart ssh || sudo systemctl restart sshd
-          ssh -o StrictHostKeyChecking=no root@127.0.0.1 "echo SSH ready"
-          echo "E2E_PUBLIC_IP=$(curl -fsS https://api.ipify.org)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        id: caddy-cache
+        with:
+          path: /tmp/ci-cache/caddy
+          key: caddy-v2.10.2-cloudflare-v0.2.4-${{ matrix.arch }}
+          save-always: true
 
-      - name: Install Frost
+      - uses: actions/cache@v4
+        id: activator-cache
+        with:
+          path: /tmp/ci-cache/activator.tar
+          key: activator-v1-${{ matrix.arch }}-${{ hashFiles('apps/activator/**') }}
+          save-always: true
+
+      - name: Prepare runner and install Frost
         id: install
         run: |
+          mkdir -p /tmp/ci-cache
+          sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service >/dev/null 2>&1 || true
+
+          # Restore cached Caddy binary before install.sh so caddyserver.com download is skipped
+          if [ -f /tmp/ci-cache/caddy ]; then
+            sudo install -m 755 /tmp/ci-cache/caddy /usr/bin/caddy
+          fi
+
+          # Configure Docker address pools once (so install.sh skips restarting Docker),
+          # load cached activator, and start pulling E2E base images in the background.
+          DOCKER_POOLS='[{"base":"10.0.0.0/8","size":24},{"base":"172.17.0.0/12","size":24},{"base":"192.168.0.0/16","size":24}]'
+          if [ ! -f /etc/docker/daemon.json ] || ! grep -q "default-address-pools" /etc/docker/daemon.json; then
+            if [ -f /etc/docker/daemon.json ]; then
+              sudo jq --argjson pools "$DOCKER_POOLS" '. + {"default-address-pools": $pools}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+              sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+            else
+              echo "{\"default-address-pools\": $DOCKER_POOLS}" | jq '.' | sudo tee /etc/docker/daemon.json >/dev/null
+            fi
+            sudo systemctl restart docker
+          fi
+
+          ACTIVATOR_PREBUILT=0
+          if [ -f /tmp/ci-cache/activator.tar ]; then
+            sudo docker load -q -i /tmp/ci-cache/activator.tar
+            ACTIVATOR_PREBUILT=1
+          fi
+
+          # Fetch public IP once (with short timeouts)
+          PUBLIC_IP=$(curl -4 -fsSL --connect-timeout 3 --max-time 5 https://api.ipify.org \
+            || curl -4 -fsSL --connect-timeout 3 --max-time 5 https://checkip.amazonaws.com)
+          echo "E2E_PUBLIC_IP=$PUBLIC_IP" >> "$GITHUB_ENV"
+
+          # Overlap ZFS install + loopback pool creation WITH install.sh's bun install & Next.js build.
+          # ZFS finishes (~12s) well before install.sh reaches detect_single_zfs_pool (~30s).
+          (
+            set -euo pipefail
+            if ! command -v zfs >/dev/null 2>&1 || ! command -v zpool >/dev/null 2>&1; then
+              if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+                sudo apt-get -o DPkg::Lock::Timeout=600 \
+                  -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
+                  -o Dir::Etc::sourceparts="-" \
+                  -o APT::Get::List-Cleanup="0" \
+                  update -qq
+              else
+                sudo apt-get -o DPkg::Lock::Timeout=600 update -qq
+              fi
+              sudo NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive \
+                apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends zfsutils-linux >/dev/null
+            fi
+            sudo modprobe zfs
+            sudo truncate -s 8G /var/lib/frost-zfs-loopback.img
+            sudo zpool create -f frostpool /var/lib/frost-zfs-loopback.img
+          ) &
+          ZFS_PID=$!
+
+          # Overlap E2E base-image pulls with install.sh's CPU-bound Next.js build
+          PREPULL_PIDS=()
+          for img in nginx:alpine httpd:alpine postgres:17 postgres:17-alpine node:20-alpine mariadb:11 curlimages/curl; do
+            (
+              for attempt in 1 2 3; do
+                sudo docker image inspect "$img" >/dev/null 2>&1 && exit 0
+                sudo docker pull -q "$img" >/dev/null 2>&1 && exit 0
+                sleep 2
+              done
+            ) &
+            PREPULL_PIDS+=($!)
+          done
+
           BRANCH="${{ github.head_ref || github.ref_name }}"
-          sudo FROST_BIND_HOST=0.0.0.0 bash ./install.sh -b "$BRANCH" --create-api-key 2>&1 | tee /tmp/install-output.txt
+          sudo \
+            FROST_BIND_HOST=0.0.0.0 \
+            FROST_PUBLIC_IP="$PUBLIC_IP" \
+            FROST_SKIP_ZFS=1 \
+            FROST_SKIP_TYPECHECK=1 \
+            FROST_SCALE_TO_ZERO_MINUTE_MS=6000 \
+            FROST_SCALE_TO_ZERO_INTERVAL_MS=1000 \
+            FROST_DATABASE_POLICY_INTERVAL_MS=1000 \
+            FROST_RECONCILE_INTERVAL_MS=2000 \
+            FROST_ACTIVATOR_PREBUILT="$ACTIVATOR_PREBUILT" \
+            bash ./install.sh -b "$BRANCH" --create-api-key 2>&1 | tee /tmp/install-output.txt
           API_KEY=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/install-output.txt | grep "API Key:" | awk '{print $3}')
           if [ -z "$API_KEY" ]; then
             echo "Failed to extract API key"; exit 1
           fi
           echo "::add-mask::$API_KEY"
           echo "api_key=$API_KEY" >> "$GITHUB_OUTPUT"
+
+          # Ensure background ZFS setup succeeded; if install.sh ran detect_single_zfs_pool
+          # before zpool finished, configure ZFS in .env and restart Frost once.
+          wait "$ZFS_PID"
+          if ! sudo grep -q '^FROST_POSTGRES_ZFS_POOL=frostpool$' /opt/frost/.env; then
+            sudo bash -c '
+              set -euo pipefail
+              mkdir -p /opt/frost/data/postgres/zfs
+              zfs list -H frostpool/frost/databases >/dev/null 2>&1 || zfs create -p frostpool/frost/databases
+              sed -i "/^FROST_POSTGRES_ZFS_/d" /opt/frost/.env
+              {
+                echo "FROST_POSTGRES_ZFS_POOL=frostpool"
+                echo "FROST_POSTGRES_ZFS_DATASET_BASE=frost/databases"
+                echo "FROST_POSTGRES_ZFS_MOUNT_BASE=/opt/frost/data/postgres/zfs"
+              } >> /opt/frost/.env
+              systemctl restart frost
+            '
+          fi
+
+          # Populate caches on miss & ensure runner user can read them for post-job cache save
+          if [ ! -f /tmp/ci-cache/caddy ] && [ -x /usr/bin/caddy ]; then
+            sudo cp /usr/bin/caddy /tmp/ci-cache/caddy
+          fi
+          if [ ! -f /tmp/ci-cache/activator.tar ] && sudo docker image inspect frost-activator:source >/dev/null 2>&1; then
+            sudo docker save frost-activator:source -o /tmp/ci-cache/activator.tar
+          fi
+          sudo chown -R "$(id -u):$(id -g)" /tmp/ci-cache
+
           sudo bash -c 'git config --global user.email "ci@frost.dev" && git config --global user.name "Frost CI" && git config --global --add safe.directory "*"
             for dir in /opt/frost/apps/app/test/fixtures/*/; do
               if [ ! -d "$dir/.git" ]; then
@@ -201,35 +410,17 @@ jobs:
               fi
             done'
 
-      - name: Setup ZFS branching backend
-        run: |
-          sudo bash -c '
-            set -euo pipefail
-            apt-get -o DPkg::Lock::Timeout=600 install -y -qq zfsutils-linux >/dev/null
-            modprobe zfs
-            POOL_NAME=frostpool
-            DATASET_BASE=frost/databases
-            MOUNT_BASE=/opt/frost/data/postgres/zfs
-            mkdir -p "$MOUNT_BASE"
-            truncate -s 8G /opt/frost/data/zfs-loopback.img
-            zpool create -f "$POOL_NAME" /opt/frost/data/zfs-loopback.img
-            zfs create -p "$POOL_NAME/$DATASET_BASE"
-            sed -i "/^FROST_POSTGRES_ZFS_/d" /opt/frost/.env
-            {
-              echo "FROST_POSTGRES_ZFS_POOL=$POOL_NAME"
-              echo "FROST_POSTGRES_ZFS_DATASET_BASE=$DATASET_BASE"
-              echo "FROST_POSTGRES_ZFS_MOUNT_BASE=$MOUNT_BASE"
-            } >> /opt/frost/.env
-            systemctl restart frost
-          '
+          for pid in "${PREPULL_PIDS[@]}"; do
+            wait "$pid" || true
+          done
 
-      - name: Wait for Frost
+      - name: Verify Frost is ready
         run: |
-          for i in {1..36}; do
+          for i in {1..60}; do
             if curl -fsS -o /dev/null http://127.0.0.1:3000/api/health; then
               echo "Frost is ready"; exit 0
             fi
-            sleep 5
+            sleep 1
           done
           sudo journalctl -u frost --no-pager -n 80
           exit 1
@@ -237,8 +428,10 @@ jobs:
       - name: Run E2E tests
         env:
           E2E_BRANCH: ${{ github.head_ref || github.ref_name }}
-          E2E_BATCH_SIZE: 4
-          # install.sh builds the wake proxy from this branch; its groups
+          E2E_LOCAL_ROOT: "1"
+          E2E_BATCH_SIZE: 6
+          E2E_START_STAGGER_SEC: 0
+          # install.sh builds/loads the wake proxy for this branch; its groups
           # must run, not skip.
           E2E_REQUIRE_ACTIVATOR: "1"
         run: |
@@ -254,9 +447,9 @@ jobs:
           free -h; df -h /; uname -a
 
   e2e-upgrade:
-    needs: [build, changes]
+    needs: [changes]
     if: needs.changes.outputs.upgrade == 'true'
-    timeout-minutes: 60
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -275,6 +468,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/ci-cache/caddy
+          key: caddy-v2.10.2-cloudflare-v0.2.4-${{ matrix.arch }}
+          save-always: true
+
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/ci-cache/activator.tar
+          key: activator-v1-${{ matrix.arch }}-${{ hashFiles('apps/activator/**') }}
+          save-always: true
 
       - name: Get latest release tag
         id: release
@@ -295,8 +500,42 @@ jobs:
         if: steps.release.outputs.skip != 'true'
         id: server
         run: |
+          mkdir -p /tmp/ci-cache
           sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service >/dev/null 2>&1 || true
-          sudo apt-get -o DPkg::Lock::Timeout=600 install -y -qq openssh-server >/dev/null
+
+          if [ -f /tmp/ci-cache/caddy ]; then
+            sudo install -m 755 /tmp/ci-cache/caddy /usr/bin/caddy
+          fi
+          if [ -f /tmp/ci-cache/activator.tar ]; then
+            sudo docker load -q -i /tmp/ci-cache/activator.tar
+            echo "ACTIVATOR_PREBUILT=1" >> "$GITHUB_ENV"
+          else
+            echo "ACTIVATOR_PREBUILT=0" >> "$GITHUB_ENV"
+          fi
+
+          (
+            curl -4 -fsSL --connect-timeout 3 --max-time 5 https://api.ipify.org \
+              || curl -4 -fsSL --connect-timeout 3 --max-time 5 https://checkip.amazonaws.com
+          ) > /tmp/ci-public-ip &
+          IP_PID=$!
+
+          PKGS=()
+          command -v sshd >/dev/null 2>&1 || PKGS+=(openssh-server)
+          command -v sqlite3 >/dev/null 2>&1 || PKGS+=(sqlite3)
+          if [ "${#PKGS[@]}" -gt 0 ]; then
+            if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+              sudo apt-get -o DPkg::Lock::Timeout=600 \
+                -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
+                -o Dir::Etc::sourceparts="-" \
+                -o APT::Get::List-Cleanup="0" \
+                update -qq
+            else
+              sudo apt-get -o DPkg::Lock::Timeout=600 update -qq
+            fi
+            sudo NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive \
+              apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends "${PKGS[@]}" >/dev/null
+          fi
+
           ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 -q
           sudo mkdir -p /root/.ssh
           sudo cp ~/.ssh/id_ed25519.pub /root/.ssh/authorized_keys
@@ -304,6 +543,8 @@ jobs:
           sudo systemctl restart ssh || sudo systemctl restart sshd
           ssh-keyscan -H 127.0.0.1 >> ~/.ssh/known_hosts 2>/dev/null
           ssh root@127.0.0.1 "echo SSH ready"
+          wait "$IP_PID"
+          echo "E2E_PUBLIC_IP=$(cat /tmp/ci-public-ip)" >> "$GITHUB_ENV"
           echo "ip=127.0.0.1" >> "$GITHUB_OUTPUT"
 
       - name: Install Frost from latest release
@@ -313,13 +554,36 @@ jobs:
           TAG="${{ steps.release.outputs.tag }}"
           echo "Installing Frost $TAG from source checkout using current install.sh"
 
-          ssh root@${{ steps.server.outputs.ip }} "systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service >/dev/null 2>&1 || true"
           scp ./install.sh root@${{ steps.server.outputs.ip }}:/tmp/install.sh
+
+          # Pre-pull smoke-test images in the background while Frost builds
+          DOCKER_POOLS='[{"base":"10.0.0.0/8","size":24},{"base":"172.17.0.0/12","size":24},{"base":"192.168.0.0/16","size":24}]'
+          if [ ! -f /etc/docker/daemon.json ] || ! grep -q "default-address-pools" /etc/docker/daemon.json; then
+            if [ -f /etc/docker/daemon.json ]; then
+              sudo jq --argjson pools "$DOCKER_POOLS" '. + {"default-address-pools": $pools}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+              sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+            else
+              echo "{\"default-address-pools\": $DOCKER_POOLS}" | jq '.' | sudo tee /etc/docker/daemon.json >/dev/null
+            fi
+            sudo systemctl restart docker
+          fi
+          PREPULL_PIDS=()
+          for img in nginx:alpine httpd:alpine; do
+            (sudo docker pull -q "$img" >/dev/null 2>&1 || true) &
+            PREPULL_PIDS+=($!)
+          done
 
           API_KEY=""
           for attempt in 1 2 3 4; do
             echo "Install attempt $attempt/4"
-            ssh -o ServerAliveInterval=30 root@${{ steps.server.outputs.ip }} "chmod +x /tmp/install.sh && echo '${{ secrets.FROST_TEST_PASSWORD }}' | FROST_BIND_HOST=0.0.0.0 /tmp/install.sh -b '$TAG' --create-api-key" 2>&1 | tee /tmp/install-output.txt || true
+            ssh -o ServerAliveInterval=30 root@${{ steps.server.outputs.ip }} \
+              "chmod +x /tmp/install.sh && echo '${{ secrets.FROST_TEST_PASSWORD }}' | \
+              FROST_BIND_HOST=0.0.0.0 \
+              FROST_PUBLIC_IP='$E2E_PUBLIC_IP' \
+              FROST_SKIP_ZFS=1 \
+              FROST_SKIP_TYPECHECK=1 \
+              FROST_ACTIVATOR_PREBUILT='$ACTIVATOR_PREBUILT' \
+              /tmp/install.sh -b '$TAG' --create-api-key" 2>&1 | tee /tmp/install-output.txt || true
 
             API_KEY=$(cat /tmp/install-output.txt | sed 's/\x1b\[[0-9;]*m//g' | grep "API Key:" | awk '{print $3}')
             if [ -n "$API_KEY" ]; then
@@ -343,6 +607,19 @@ jobs:
             exit 1
           fi
 
+          if [ ! -f /tmp/ci-cache/caddy ] && [ -x /usr/bin/caddy ]; then
+            sudo cp /usr/bin/caddy /tmp/ci-cache/caddy
+          fi
+          if [ ! -f /tmp/ci-cache/activator.tar ] && sudo docker image inspect frost-activator:source >/dev/null 2>&1; then
+            sudo docker save frost-activator:source -o /tmp/ci-cache/activator.tar
+          fi
+          sudo chown -R "$(id -u):$(id -g)" /tmp/ci-cache
+
+          for pid in "${PREPULL_PIDS[@]}"; do
+            wait "$pid" || true
+          done
+
+          echo "::add-mask::$API_KEY"
           echo "api_key=$API_KEY" >> $GITHUB_OUTPUT
           echo "API key extracted: ${API_KEY:0:12}..."
 
@@ -350,13 +627,12 @@ jobs:
         if: steps.release.outputs.skip != 'true'
         run: |
           echo "Waiting for Frost..."
-          for i in {1..12}; do
+          for i in {1..60}; do
             if curl -s -o /dev/null -w "%{http_code}" "http://${{ steps.server.outputs.ip }}:3000/api/health" | grep -q "200"; then
               echo "Frost is ready!"
               exit 0
             fi
-            echo "Attempt $i: Frost not ready..."
-            sleep 5
+            sleep 1
           done
           echo "Frost failed to start"
           ssh root@${{ steps.server.outputs.ip }} "journalctl -u frost --no-pager -n 50" || true
@@ -387,7 +663,7 @@ jobs:
           ssh root@${{ steps.server.outputs.ip }} 'git config --global user.email "ci@frost.dev" && git config --global user.name "Frost CI" && git config --global --add safe.directory "*"
             for dir in /opt/frost/apps/app/test/fixtures/*/; do
               if [ ! -d "$dir/.git" ]; then
-                cd "$dir" && git init -b main && git add -A && git commit -m "init"
+                cd "$dir" && git init -q -b main && git add -A && git commit -q -m "init"
               fi
             done'
 
@@ -395,13 +671,12 @@ jobs:
         if: steps.release.outputs.skip != 'true'
         run: |
           echo "Waiting for Frost after upgrade..."
-          for i in {1..12}; do
+          for i in {1..60}; do
             if curl -s -o /dev/null -w "%{http_code}" "http://${{ steps.server.outputs.ip }}:3000/api/health" | grep -q "200"; then
               echo "Frost is ready!"
               exit 0
             fi
-            echo "Attempt $i: Frost not ready..."
-            sleep 5
+            sleep 1
           done
           echo "Frost failed to start after upgrade"
           ssh root@${{ steps.server.outputs.ip }} "journalctl -u frost --no-pager -n 100" || true
@@ -427,7 +702,10 @@ jobs:
           ./apps/app/scripts/e2e-test.sh "${{ steps.server.outputs.ip }}" "${{ steps.install.outputs.api_key }}" 2>&1 | tee /tmp/e2e-tests.log
         env:
           E2E_BRANCH: ${{ github.head_ref || github.ref_name }}
+          E2E_LOCAL_ROOT: "1"
+          E2E_START_STAGGER_SEC: 0
           E2E_GROUPS: 04-update,10-race,20-setup
+          E2E_PREPULL_IMAGES: "nginx:alpine httpd:alpine"
 
       - name: Create broken branch for rollback test
         if: steps.release.outputs.skip != 'true'

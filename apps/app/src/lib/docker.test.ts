@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { envVarListToRecord, selectBuildTimeEnvVars } from "./build-env";
 import {
   buildDockerBuildArgs,
+  getAvailablePort,
   getDatabaseTargetReservedPorts,
   isPortConflictError,
   parseContainerStates,
@@ -229,5 +230,17 @@ describe("parseDanglingImagePruneOutput", function describePruneDangling() {
     expect(
       parseDanglingImagePruneOutput("Total reclaimed space: 0B\n"),
     ).toEqual({ count: 0, bytes: 0 });
+  });
+});
+
+describe("getAvailablePort", function describeGetAvailablePort() {
+  test("returns distinct ports across concurrent calls", async function testConcurrent() {
+    const ports = await Promise.all([
+      getAvailablePort(18500, 18600),
+      getAvailablePort(18500, 18600),
+      getAvailablePort(18500, 18600),
+      getAvailablePort(18500, 18600),
+    ]);
+    expect(new Set(ports).size).toBe(4);
   });
 });

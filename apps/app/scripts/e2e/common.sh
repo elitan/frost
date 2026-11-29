@@ -45,6 +45,8 @@ api() {
       echo "--- Server logs for request $REQUEST_ID ---" >&2
       if [ "${E2E_LOCAL:-}" = "1" ]; then
         grep -A 20 "\[$REQUEST_ID\]" /tmp/frost-dev.log 2>/dev/null | head -30 >&2 || echo "(no local log found)" >&2
+      elif [ "${E2E_LOCAL_ROOT:-}" = "1" ]; then
+        sudo -n journalctl -u frost --no-pager -n 50 2>/dev/null | grep -A 20 "\[$REQUEST_ID\]" | head -30 >&2 || true
       else
         ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5 root@$SERVER_IP \
           "journalctl -u frost --no-pager -n 50 2>/dev/null | grep -A 20 '\[$REQUEST_ID\]'" 2>&1 | head -30 >&2
@@ -103,15 +105,16 @@ require_field() {
 wait_for_deployment() {
   local DEPLOYMENT_ID=$1
   local MAX=${2:-60}
+  local MAX_POLLS=$((MAX * 4))
   local RESPONSE
   local STATUS
-  for i in $(seq 1 $MAX); do
+  for i in $(seq 1 "$MAX_POLLS"); do
     RESPONSE=$(api "$BASE_URL/api/deployments/$DEPLOYMENT_ID")
     STATUS=$(json_get "$RESPONSE" '.status')
     if [ $? -ne 0 ]; then
       echo "  wait_for_deployment: failed to get status for $DEPLOYMENT_ID" >&2
       echo "  Response: $RESPONSE" >&2
-      sleep 2
+      sleep 0.5
       continue
     fi
     if [ "$STATUS" = "running" ]; then
@@ -121,7 +124,7 @@ wait_for_deployment() {
       echo "$RESPONSE" | jq >&2 || echo "$RESPONSE" >&2
       return 1
     fi
-    sleep 2
+    sleep 0.5
   done
   echo "  Deployment $DEPLOYMENT_ID timed out (last status: $STATUS)" >&2
   return 1
@@ -130,7 +133,7 @@ wait_for_deployment() {
 wait_for_service_deployment_id() {
   local SERVICE_ID=$1
   local MAX=${2:-30}
-  local INTERVAL=${3:-1}
+  local INTERVAL=${3:-0.5}
   local DEPLOYS
   local DEPLOY_ID
 
@@ -150,9 +153,27 @@ wait_for_service_deployment_id() {
 remote() {
   if [ "${E2E_LOCAL:-}" = "1" ]; then
     bash -c "$@"
+  elif [ "${E2E_LOCAL_ROOT:-}" = "1" ]; then
+    sudo -n bash -c "$@"
   else
-    ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=10 root@$SERVER_IP "$@"
+    ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=10 \
+      -o ControlMaster=auto -o ControlPersist=120 \
+      -o "ControlPath=/tmp/frost-e2e-ssh-%r@%h:%p" \
+      root@"$SERVER_IP" "$@"
   fi
+}
+
+get_server_env_value() {
+  local KEY=$1
+  local VAL="${!KEY:-}"
+  if [ -n "$VAL" ]; then
+    echo "$VAL"
+    return 0
+  fi
+  if [ "${E2E_LOCAL:-}" = "1" ]; then
+    return 0
+  fi
+  remote "grep -s '^${KEY}=' /opt/frost/.env | tail -n 1 | cut -d= -f2-" 2>/dev/null || true
 }
 
 # Setup token for POST /api/setup. Uses FROST_SETUP_TOKEN when set (local
@@ -355,6 +376,8 @@ fail() {
   echo "--- Recent server logs (last 30 lines) ---" >&2
   if [ "${E2E_LOCAL:-}" = "1" ]; then
     tail -30 /tmp/frost-dev.log 2>/dev/null || echo "(no local log found)" >&2
+  elif [ "${E2E_LOCAL_ROOT:-}" = "1" ]; then
+    sudo -n journalctl -u frost --no-pager -n 30 2>&1 | tail -30 >&2 || true
   else
     ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5 root@$SERVER_IP \
       "journalctl -u frost --no-pager -n 30" 2>&1 | tail -30 >&2

@@ -3,6 +3,7 @@ set -e
 
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
+export NEEDRESTART_SUSPEND=1
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -307,20 +308,23 @@ detect_zfs_pool() {
 }
 
 ensure_zfs_branching_setup() {
+  local env_file="$FROST_DIR/.env"
+  local skip_zfs
+  skip_zfs="${FROST_SKIP_ZFS:-$(get_env_value "$env_file" "FROST_SKIP_ZFS")}"
+
   local zfs_cmd
   local zpool_cmd
   zfs_cmd=$(resolve_command_path "zfs" || true)
   zpool_cmd=$(resolve_command_path "zpool" || true)
 
-  if [ -z "$zfs_cmd" ] || [ -z "$zpool_cmd" ]; then
+  if [ "$skip_zfs" != "1" ] && { [ -z "$zfs_cmd" ] || [ -z "$zpool_cmd" ]; }; then
     log "Installing zfsutils-linux..."
     apt-get -o DPkg::Lock::Timeout=600 update -qq || true
-    apt-get -o DPkg::Lock::Timeout=600 install -y -qq zfsutils-linux > /dev/null || true
+    apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends zfsutils-linux > /dev/null || true
     zfs_cmd=$(resolve_command_path "zfs" || true)
     zpool_cmd=$(resolve_command_path "zpool" || true)
   fi
 
-  local env_file="$FROST_DIR/.env"
   local detected_pool
   local pool
   local dataset_base
@@ -376,6 +380,12 @@ ensure_activator_image() {
     *) arch="" ;;
   esac
   sed -i '/^FROST_ACTIVATOR_IMAGE=frost-activator:source$/d' "$env_file" 2>/dev/null || true
+  local prebuilt
+  prebuilt="${FROST_ACTIVATOR_PREBUILT:-$(get_env_value "$env_file" "FROST_ACTIVATOR_PREBUILT")}"
+  if [ "$prebuilt" = "1" ] && docker image inspect frost-activator:source > /dev/null 2>&1; then
+    echo "FROST_ACTIVATOR_IMAGE=frost-activator:source" >> "$env_file"
+    return 0
+  fi
   if [ -f "$FROST_DIR/apps/activator/Dockerfile" ]; then
     if docker build -q -t frost-activator:source "$FROST_DIR/apps/activator" > /dev/null; then
       echo "FROST_ACTIVATOR_IMAGE=frost-activator:source" >> "$env_file"
@@ -666,8 +676,17 @@ rebuild_restored_git_version() {
   log "Restoring dependencies for previous version..."
   bun install --frozen-lockfile 2>&1 || return 1
 
+  if [ -d "$BACKUP_DIR/next" ]; then
+    log "Restoring previous build output..."
+    rm -rf "$FROST_DIR/apps/app/.next"
+    mv "$BACKUP_DIR/next" "$FROST_DIR/apps/app/.next"
+    return 0
+  fi
+
   log "Rebuilding previous version..."
-  NEXT_TELEMETRY_DISABLED=1 bun run build 2>&1 || return 1
+  local skip_tc
+  skip_tc="${FROST_SKIP_TYPECHECK:-$(get_env_value "$FROST_DIR/.env" "FROST_SKIP_TYPECHECK")}"
+  NEXT_TELEMETRY_DISABLED=1 FROST_SKIP_TYPECHECK="$skip_tc" bun run build 2>&1 || return 1
 }
 
 # rollback <reason>: restore code + DB if they were touched, write a failed
@@ -1075,6 +1094,9 @@ if [ "$GIT_MODE" = true ]; then
     mkdir -p "$BACKUP_DIR"
     echo "$LOCAL" > "$BACKUP_DIR/commit"
     git symbolic-ref -q --short HEAD > "$BACKUP_DIR/branch" 2>/dev/null || true
+    if [ -d "$FROST_DIR/apps/app/.next" ]; then
+      mv "$FROST_DIR/apps/app/.next" "$BACKUP_DIR/next"
+    fi
     CODE_BACKED_UP=true
   fi
 
@@ -1101,9 +1123,10 @@ if [ "$GIT_MODE" = true ]; then
   bun install --frozen-lockfile 2>&1
 
   log "Building..."
+  local_skip_tc="${FROST_SKIP_TYPECHECK:-$(get_env_value "$FROST_DIR/.env" "FROST_SKIP_TYPECHECK")}"
   BUILD_OK=false
   for attempt in 1 2 3; do
-    if NEXT_TELEMETRY_DISABLED=1 bun run build 2>&1; then
+    if NEXT_TELEMETRY_DISABLED=1 FROST_SKIP_TYPECHECK="$local_skip_tc" bun run build 2>&1; then
       BUILD_OK=true
       break
     fi

@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: test-install-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-install:
     runs-on: ubuntu-latest
@@ -35,6 +39,9 @@ jobs:
         run: bun run migrate
 
       - name: Build Frost
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          FROST_SKIP_TYPECHECK: "1"
         run: |
           for attempt in 1 2 3; do
             if bun run build; then exit 0; fi
@@ -67,51 +74,44 @@ jobs:
       - name: Start Frost (standalone)
         run: |
           cd apps/app/.next/standalone/apps/app && FROST_JWT_SECRET=gh-action-test-secret nohup bun server.js > /tmp/frost.log 2>&1 &
-          sleep 5
+          for _ in $(seq 1 40); do
+            if curl -fsS -o /dev/null http://localhost:3000/api/health 2>/dev/null; then
+              break
+            fi
+            sleep 0.25
+          done
           cat /tmp/frost.log
 
-      - name: Test unauthenticated redirect
+      - name: Test standalone auth and static serving
         run: |
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/)
-          echo "Status: $STATUS"
+          echo "Unauthenticated status: $STATUS"
           [ "$STATUS" = "307" ] || exit 1
 
-      - name: Test login
-        run: |
-          RESPONSE=$(curl -s -X POST http://localhost:3000/api/auth/login \
+          RESPONSE=$(curl -s -c /tmp/cookies.txt -X POST http://localhost:3000/api/auth/login \
             -H "Content-Type: application/json" \
             -d '{"password":"testpassword123"}')
-          echo "Response: $RESPONSE"
+          echo "Login response: $RESPONSE"
           echo "$RESPONSE" | grep -q '"success":true' || exit 1
 
-      - name: Test authenticated access
-        run: |
-          curl -s -c /tmp/cookies.txt -X POST http://localhost:3000/api/auth/login \
-            -H "Content-Type: application/json" \
-            -d '{"password":"testpassword123"}'
           STATUS=$(curl -s -b /tmp/cookies.txt -o /dev/null -w "%{http_code}" http://localhost:3000/)
           echo "Authenticated status: $STATUS"
           [ "$STATUS" = "200" ] || exit 1
 
-      - name: Test static files served
-        run: |
           STATIC_FILE=$(find apps/app/.next/static -name "*.js" -o -name "*.css" | head -1)
           STATIC_PATH=${STATIC_FILE#apps/app/.next}
-          echo "Testing: /_next$STATIC_PATH"
+          echo "Testing static: /_next$STATIC_PATH"
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:3000/_next$STATIC_PATH")
-          echo "Status: $STATUS"
+          echo "Static status: $STATUS"
           [ "$STATUS" = "200" ] || exit 1
 
-      - name: Test wrong password
-        run: |
           RESPONSE=$(curl -s -X POST http://localhost:3000/api/auth/login \
             -H "Content-Type: application/json" \
             -d '{"password":"wrongpassword"}')
-          echo "Response: $RESPONSE"
+          echo "Wrong password response: $RESPONSE"
           echo "$RESPONSE" | grep -q '"error":"invalid password"' || exit 1
 
-      - name: Validate install.sh syntax
-        run: bash -n install.sh
-
-      - name: Validate update.sh syntax
-        run: bash -n update.sh
+      - name: Validate install.sh and update.sh syntax
+        run: |
+          bash -n install.sh
+          bash -n update.sh

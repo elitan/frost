@@ -153,16 +153,18 @@ echo "Apply result: $APPLY_RESULT"
 
 echo ""
 echo "=== Waiting for service to restart ==="
-sleep 5
+sleep 1
 
 echo ""
 echo "=== Polling for update result ==="
-for i in $(seq 1 120); do
+for i in $(seq 1 600); do
   RESULT=$(curl -sS --max-time 10 "$BASE_URL/api/updates/result" \
     -H "X-Frost-Token: $API_KEY" 2>/dev/null || echo '{"completed":false}')
   COMPLETED=$(echo "$RESULT" | jq -r '.completed')
 
-  echo "Attempt $i: completed=$COMPLETED"
+  if [ "$COMPLETED" = "true" ] || [ $((i % 5)) -eq 1 ]; then
+    echo "Attempt $i: completed=$COMPLETED"
+  fi
 
   if [ "$COMPLETED" = "true" ]; then
     RESULT_SUCCESS=$(echo "$RESULT" | jq -r '.success')
@@ -184,14 +186,24 @@ for i in $(seq 1 120); do
     break
   fi
 
-  if [ $i -eq 120 ]; then
+  if [ $i -eq 600 ]; then
     echo ""
     echo "FAIL: Update timed out after 10 minutes"
     remote "journalctl -u frost --no-pager -n 100" || true
     exit 1
   fi
 
-  sleep 5
+  sleep 1
+done
+
+echo ""
+echo "=== Waiting for frost-update.service to finish ==="
+for _ in $(seq 1 60); do
+  UPDATE_STATE=$(remote "systemctl is-active frost-update.service 2>/dev/null || true" | tr -d '[:space:]')
+  if [ "$UPDATE_STATE" != "activating" ] && [ "$UPDATE_STATE" != "active" ]; then
+    break
+  fi
+  sleep 0.5
 done
 
 echo ""

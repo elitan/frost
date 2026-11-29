@@ -806,15 +806,30 @@ export function isContainerNameConflictError(error: string): boolean {
   return error.includes("is already in use by container");
 }
 
+const PORT_LEASE_TTL_MS = 15_000;
+const inFlightPortLeases = new Map<number, number>();
+
 export async function getAvailablePort(
   start: number = 10000,
   end: number = 20000,
   exclude?: Set<number>,
 ): Promise<number> {
   const reserved = await getReservedHostPorts();
+  const now = Date.now();
+
+  for (const [leasedPort, expiresAt] of inFlightPortLeases) {
+    if (expiresAt <= now) {
+      inFlightPortLeases.delete(leasedPort);
+    }
+  }
 
   for (let port = start; port < end; port++) {
-    if (!reserved.has(port) && !exclude?.has(port)) {
+    if (
+      !reserved.has(port) &&
+      !exclude?.has(port) &&
+      !inFlightPortLeases.has(port)
+    ) {
+      inFlightPortLeases.set(port, now + PORT_LEASE_TTL_MS);
       return port;
     }
   }

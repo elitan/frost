@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
   output: "standalone",
   serverExternalPackages: ["better-sqlite3"],
   poweredByHeader: false,
+  typescript: {
+    ignoreBuildErrors: process.env.FROST_SKIP_TYPECHECK === "1",
+  },
   // Frame protection is set at runtime in src/proxy.ts (skipped in demo mode,
   // which the marketing site embeds in an iframe).
   async headers() {

@@ -28,21 +28,29 @@ echo "Start stagger: ${START_STAGGER_SEC}s"
 echo "========================================"
 echo ""
 
-echo "Pre-pulling base images to avoid concurrent pull contention..."
+echo "Pre-pulling base images in parallel to avoid concurrent pull contention..."
 PREPULL_RETRIES="${E2E_PREPULL_RETRIES:-3}"
 PREPULL_BACKOFF_SEC="${E2E_PREPULL_BACKOFF_SEC:-2}"
 if [ -n "${E2E_PREPULL_IMAGES:-}" ]; then
   read -r -a PREPULL_IMAGES <<< "${E2E_PREPULL_IMAGES}"
 else
-  PREPULL_IMAGES=("nginx:alpine" "httpd:alpine" "postgres:17" "node:20-alpine" "mariadb:11" "curlimages/curl")
+  PREPULL_IMAGES=("nginx:alpine" "httpd:alpine" "postgres:17" "postgres:17-alpine" "node:20-alpine" "mariadb:11" "curlimages/curl")
 fi
 
+PREPULL_PIDS=()
 for image in "${PREPULL_IMAGES[@]}"; do
-  if ! ssh -o StrictHostKeyChecking=no root@"$SERVER_IP" \
-    "for attempt in \$(seq 1 $PREPULL_RETRIES); do docker pull '$image' >/dev/null 2>&1 && exit 0; sleep $PREPULL_BACKOFF_SEC; done; exit 1"
-  then
-    echo "Warning: failed to pre-pull $image after $PREPULL_RETRIES attempts (continuing)"
-  fi
+  (
+    PULL_CMD="for attempt in \$(seq 1 $PREPULL_RETRIES); do docker image inspect '$image' >/dev/null 2>&1 && exit 0; docker pull -q '$image' >/dev/null 2>&1 && exit 0; sleep $PREPULL_BACKOFF_SEC; done; exit 1"
+    if [ "${E2E_LOCAL_ROOT:-}" = "1" ]; then
+      sudo -n bash -c "$PULL_CMD"
+    else
+      ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR root@"$SERVER_IP" "$PULL_CMD"
+    fi
+  ) || echo "Warning: failed to pre-pull $image after $PREPULL_RETRIES attempts (continuing)" &
+  PREPULL_PIDS+=($!)
+done
+for pid in "${PREPULL_PIDS[@]}"; do
+  wait "$pid" || true
 done
 echo "Base images ready"
 echo ""

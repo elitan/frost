@@ -24,7 +24,17 @@ import {
 } from "./service-runtime-status";
 
 const LIVE_CONTAINER_STATUSES = new Set(["running", "restarting", "paused"]);
-const RECONCILE_INTERVAL_MS = 15_000;
+const DEFAULT_RECONCILE_INTERVAL_MS = 15_000;
+
+function getReconcileIntervalMs(): number {
+  const raw = Number.parseInt(
+    process.env.FROST_RECONCILE_INTERVAL_MS ?? "",
+    10,
+  );
+  return Number.isInteger(raw) && raw >= 1000
+    ? raw
+    : DEFAULT_RECONCILE_INTERVAL_MS;
+}
 
 let listFrostContainersFn = listFrostContainersDefault;
 let listManagedContainerStatesFn = listManagedContainerStatesDefault;
@@ -395,7 +405,7 @@ export function startDeploymentReconciler(): void {
   if (reconcilerIntervalId) {
     return;
   }
-  reconcilerIntervalId = setInterval(reconcilerTick, RECONCILE_INTERVAL_MS);
+  reconcilerIntervalId = setInterval(reconcilerTick, getReconcileIntervalMs());
   reconcilerIntervalId.unref?.();
   reconcilerTick();
 }
