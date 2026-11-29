@@ -488,6 +488,7 @@ export const projectsSchema = z.object({
   hostname: z.string().nullable(),
   previewInheritEnvVars: z.coerce.boolean(),
   previewEnvVars: z.string(),
+  previewsEnabled: z.coerce.boolean(),
 });
 
 export const newProjectsSchema = z.object({
@@ -498,6 +499,7 @@ export const newProjectsSchema = z.object({
   hostname: z.string().nullable(),
   previewInheritEnvVars: z.coerce.boolean().optional(),
   previewEnvVars: z.string().optional(),
+  previewsEnabled: z.coerce.boolean().optional(),
 });
 
 export const projectsUpdateSchema = z.object({
@@ -508,6 +510,7 @@ export const projectsUpdateSchema = z.object({
   hostname: z.string().nullable().optional(),
   previewInheritEnvVars: z.coerce.boolean().optional(),
   previewEnvVars: z.string().optional(),
+  previewsEnabled: z.coerce.boolean().optional(),
 });
 
 export type Projects = z.infer<typeof projectsSchema>;

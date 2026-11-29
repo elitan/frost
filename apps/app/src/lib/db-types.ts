@@ -263,6 +263,7 @@ export interface Projects {
   createdAt: number;
   previewInheritEnvVars: Generated<boolean>;
   previewEnvVars: Generated<string>;
+  previewsEnabled: Generated<boolean>;
 }
 
 export interface Registries {

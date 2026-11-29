@@ -78,6 +78,7 @@ export const projectsContract = {
         envVars: z.array(envVarSchema).optional(),
         previewInheritEnvVars: z.boolean().optional(),
         previewEnvVars: z.array(envVarSchema).optional(),
+        previewsEnabled: z.boolean().optional(),
       }),
     )
     .output(projectsSchema),
