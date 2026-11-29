@@ -1,6 +1,13 @@
 import { db } from "./db";
+import { getNetworkGatewayIp, inspectContainerNetworkEndpoint } from "./docker";
 import { checkHostPortConflict, parseReplicaPortMappings } from "./host-ports";
 import { newServicePublicPortId } from "./id";
+import {
+  type PublicPortDiagnosticResult,
+  type PublicPortProbeModeInput,
+  type RunPublicPortDiagnosticDeps,
+  runPublicPortDiagnostic,
+} from "./service-public-port-diagnostics";
 import {
   isTcpGatewayRunning,
   listTcpGatewayKeys,
@@ -41,6 +48,7 @@ export interface ServicePublicPortRecord {
 export interface ServicePublicPortWithStatus extends ServicePublicPortRecord {
   active: boolean;
   redeployRequired: boolean;
+  gatewayIp?: string | null;
 }
 
 export interface PublicPortInput {
@@ -65,11 +73,22 @@ function assertValidPort(port: number, label: string): void {
   }
 }
 
+function sanitizeDockerNetworkName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
 interface RunningServiceUpstreamState {
   isPreview: boolean;
   hasRunningDeployment: boolean;
   primaryContainerPort: number;
+  networkName: string;
+  containerId: string | null;
   replicas: Array<{
+    containerId: string | null;
     hostPort: number | null;
     portMappings: Record<number, number>;
   }>;
@@ -85,6 +104,8 @@ async function getRunningServiceUpstreamState(
       "services.id",
       "services.containerPort",
       "services.currentDeploymentId",
+      "services.environmentId",
+      "environments.projectId",
       "environments.type as environmentType",
     ])
     .where("services.id", "=", serviceId)
@@ -94,19 +115,24 @@ async function getRunningServiceUpstreamState(
     return null;
   }
 
+  const networkName = sanitizeDockerNetworkName(
+    `frost-net-${service.projectId}-${service.environmentId}`,
+  );
   const isPreview = service.environmentType === "preview";
   if (!service.currentDeploymentId) {
     return {
       isPreview,
       hasRunningDeployment: false,
       primaryContainerPort: service.containerPort ?? 8080,
+      networkName,
+      containerId: null,
       replicas: [],
     };
   }
 
   const deployment = await db
     .selectFrom("deployments")
-    .select(["id", "status", "containerPort", "hostPort"])
+    .select(["id", "status", "containerId", "containerPort", "hostPort"])
     .where("id", "=", service.currentDeploymentId)
     .executeTakeFirst();
 
@@ -115,13 +141,15 @@ async function getRunningServiceUpstreamState(
       isPreview,
       hasRunningDeployment: false,
       primaryContainerPort: service.containerPort ?? 8080,
+      networkName,
+      containerId: null,
       replicas: [],
     };
   }
 
   const replicaRows = await db
     .selectFrom("replicas")
-    .select(["hostPort", "portMappings"])
+    .select(["containerId", "hostPort", "portMappings"])
     .where("deploymentId", "=", deployment.id)
     .where("status", "=", "running")
     .orderBy("replicaIndex", "asc")
@@ -130,18 +158,32 @@ async function getRunningServiceUpstreamState(
   const replicas =
     replicaRows.length > 0
       ? replicaRows.map((r) => ({
+          containerId: r.containerId,
           hostPort: r.hostPort,
           portMappings: parseReplicaPortMappings(r.portMappings),
         }))
       : deployment.hostPort
-        ? [{ hostPort: deployment.hostPort, portMappings: {} }]
+        ? [
+            {
+              containerId: deployment.containerId,
+              hostPort: deployment.hostPort,
+              portMappings: {},
+            },
+          ]
         : [];
+
+  const primaryContainerId =
+    replicas.find((r) => r.containerId)?.containerId ??
+    deployment.containerId ??
+    null;
 
   return {
     isPreview,
     hasRunningDeployment: replicas.length > 0,
     primaryContainerPort:
       deployment.containerPort ?? service.containerPort ?? 8080,
+    networkName,
+    containerId: primaryContainerId,
     replicas,
   };
 }
@@ -193,7 +235,11 @@ export async function listServicePublicPortsWithStatus(
   serviceId: string,
 ): Promise<ServicePublicPortWithStatus[]> {
   const rows = await listServicePublicPorts(serviceId);
+  if (rows.length === 0) {
+    return [];
+  }
   const state = await getRunningServiceUpstreamState(serviceId);
+  const gatewayIp = state ? await resolveGatewayIp(state) : null;
 
   return rows.map((row) => {
     const active = isTcpGatewayRunning(
@@ -212,6 +258,7 @@ export async function listServicePublicPortsWithStatus(
       ...row,
       active,
       redeployRequired,
+      gatewayIp,
     };
   });
 }
@@ -392,6 +439,87 @@ export async function removeServicePublicPort(
     .execute();
 
   return true;
+}
+
+async function resolveGatewayIp(
+  state: RunningServiceUpstreamState,
+): Promise<string | null> {
+  if (state.containerId) {
+    const endpoint = await inspectContainerNetworkEndpoint(
+      state.containerId,
+      state.networkName,
+    );
+    if (endpoint?.gatewayIp) return endpoint.gatewayIp;
+  }
+  return getNetworkGatewayIp(state.networkName);
+}
+
+export async function diagnoseServicePublicPort(
+  serviceId: string,
+  portId: string,
+  options?: {
+    mode?: PublicPortProbeModeInput;
+    servername?: string;
+    listenHost?: string;
+    deps?: RunPublicPortDiagnosticDeps;
+  },
+): Promise<PublicPortDiagnosticResult | null> {
+  const row = await db
+    .selectFrom("servicePublicPorts")
+    .selectAll()
+    .where("id", "=", portId)
+    .where("serviceId", "=", serviceId)
+    .executeTakeFirst();
+
+  if (!row) {
+    return null;
+  }
+
+  const state = await getRunningServiceUpstreamState(serviceId);
+  const gatewayListening = isTcpGatewayRunning(
+    serviceGatewayKey(serviceId, row.hostPort),
+  );
+  const upstreamPorts = state
+    ? getUpstreamPortsForContainerPort(state, row.containerPort)
+    : [];
+  const redeployRequired = Boolean(
+    state &&
+      !state.isPreview &&
+      state.hasRunningDeployment &&
+      upstreamPorts.length === 0,
+  );
+  const hasRunningDeployment = Boolean(state?.hasRunningDeployment);
+
+  const containerEndpoint =
+    state?.containerId && hasRunningDeployment
+      ? await inspectContainerNetworkEndpoint(
+          state.containerId,
+          state.networkName,
+        )
+      : null;
+
+  const gatewayIp =
+    containerEndpoint?.gatewayIp ??
+    (state ? await getNetworkGatewayIp(state.networkName) : null);
+
+  return runPublicPortDiagnostic(
+    {
+      portId: row.id,
+      hostPort: row.hostPort,
+      containerPort: row.containerPort,
+      proxyProtocol: row.proxyProtocol,
+      mode: options?.mode,
+      servername: options?.servername,
+      listenHost: options?.listenHost,
+      gatewayListening,
+      redeployRequired,
+      hasRunningDeployment,
+      gatewayIp,
+      containerId: state?.containerId ?? null,
+      containerEndpoint,
+    },
+    options?.deps,
+  );
 }
 
 /**

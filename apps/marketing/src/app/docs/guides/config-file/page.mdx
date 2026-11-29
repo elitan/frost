@@ -56,6 +56,18 @@ deploy:
 
 Config file overrides UI settings at deploy time. UI settings remain unchanged.
 
+## Public TCP Ports & PROXY Protocol
+
+With `proxy_protocol: off` (the default, Raw TCP), Frost forwards public TCP ports through Docker's host bridge. Inside the container, **every external client appears to come from Frost's Docker network gateway IP** (for example `172.18.0.1` or `172.16.5.1`).
+
+If your backend rate-limits or bans by source IP (such as mail servers like Stalwart or Postfix), a single client or probe can cause the backend to block Frost's gateway IP, cutting off all public TCP and HTTP traffic to the container while container loopback (`127.0.0.1`) continues working.
+
+To preserve real client IPs without disabling abuse protection:
+
+1. Enable PROXY protocol v2 in Frost (`proxy_protocol: v2` in `frost.yaml` or **PROXY v2** in Public TCP Ports settings).
+2. Enable PROXY protocol v2 on the matching listener in your backend service. Both ends must match.
+3. Configure the backend to trust **only** Frost's Docker network gateway IP (shown in Public TCP Ports settings, or via `docker network inspect frost-net-<projectId>-<environmentId>`) — never `0.0.0.0/0` or all peers.
+
 ## IDE Support
 
 Add schema for autocomplete:

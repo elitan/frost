@@ -157,6 +157,14 @@ export function useRemoveServicePublicPort(serviceId: string) {
   });
 }
 
+export function useDiagnoseServicePublicPort(serviceId: string) {
+  return useMutation({
+    mutationFn: (
+      data: Omit<ContractInputs["services"]["diagnosePublicPort"], "serviceId">,
+    ) => orpc.services.diagnosePublicPort.call({ serviceId, ...data }),
+  });
+}
+
 export function useDeployments(serviceId: string) {
   return useQuery({
     ...orpc.services.listDeployments.queryOptions({

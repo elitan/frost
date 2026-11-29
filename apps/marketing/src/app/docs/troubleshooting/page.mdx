@@ -12,6 +12,17 @@ Check container logs in deployment details. Ensure your app listens on the `PORT
 
 Verify DNS is pointing to your server's IP. Use [dnschecker.org](https://dnschecker.org) to check propagation.
 
+## Public TCP Port Closes Early or Returns HTTP 502
+
+**Gateway listening** in Public TCP Ports settings only confirms Frost's TCP listener is bound on the host — not that the backend accepted traffic through the route.
+
+Use **Test route** or **Test TLS handshake** in **Settings → Runtime → Public TCP Ports** to check whether the backend responds through the published route and compare it against container loopback (`127.0.0.1`).
+
+If the backend works on container loopback but closes connections arriving through Frost's Docker gateway (for example closing before the TLS handshake on port `465` and returning HTTP `502` on web endpoints):
+
+1. Check the backend's IP blocklist or rate-limiter for Frost's Docker gateway IP (shown in the diagnostic and Public TCP Ports card) and clear any accidental block.
+2. With Raw TCP (`proxy_protocol: off`), all external clients share that gateway IP. To keep IP-based abuse protection active per real client IP, enable **PROXY protocol v2** on both Frost and the backend listener and configure the backend to trust **only** Frost's Docker gateway IP.
+
 ## Still Stuck?
 
 [Open an issue](https://github.com/elitan/frost/issues) on GitHub.
