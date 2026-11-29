@@ -3,6 +3,7 @@ set -e
 
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
+export NEEDRESTART_SUSPEND=1
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -376,6 +377,12 @@ ensure_activator_image() {
     *) arch="" ;;
   esac
   sed -i '/^FROST_ACTIVATOR_IMAGE=frost-activator:source$/d' "$env_file" 2>/dev/null || true
+  local prebuilt
+  prebuilt="${FROST_ACTIVATOR_PREBUILT:-$(get_env_value "$env_file" "FROST_ACTIVATOR_PREBUILT")}"
+  if [ "$prebuilt" = "1" ] && docker image inspect frost-activator:source > /dev/null 2>&1; then
+    echo "FROST_ACTIVATOR_IMAGE=frost-activator:source" >> "$env_file"
+    return 0
+  fi
   if [ -f "$FROST_DIR/apps/activator/Dockerfile" ]; then
     if docker build -q -t frost-activator:source "$FROST_DIR/apps/activator" > /dev/null; then
       echo "FROST_ACTIVATOR_IMAGE=frost-activator:source" >> "$env_file"
@@ -667,7 +674,9 @@ rebuild_restored_git_version() {
   bun install --frozen-lockfile 2>&1 || return 1
 
   log "Rebuilding previous version..."
-  NEXT_TELEMETRY_DISABLED=1 bun run build 2>&1 || return 1
+  local skip_tc
+  skip_tc="${FROST_SKIP_TYPECHECK:-$(get_env_value "$FROST_DIR/.env" "FROST_SKIP_TYPECHECK")}"
+  NEXT_TELEMETRY_DISABLED=1 FROST_SKIP_TYPECHECK="$skip_tc" bun run build 2>&1 || return 1
 }
 
 # rollback <reason>: restore code + DB if they were touched, write a failed
@@ -1101,9 +1110,10 @@ if [ "$GIT_MODE" = true ]; then
   bun install --frozen-lockfile 2>&1
 
   log "Building..."
+  local_skip_tc="${FROST_SKIP_TYPECHECK:-$(get_env_value "$FROST_DIR/.env" "FROST_SKIP_TYPECHECK")}"
   BUILD_OK=false
   for attempt in 1 2 3; do
-    if NEXT_TELEMETRY_DISABLED=1 bun run build 2>&1; then
+    if NEXT_TELEMETRY_DISABLED=1 FROST_SKIP_TYPECHECK="$local_skip_tc" bun run build 2>&1; then
       BUILD_OK=true
       break
     fi

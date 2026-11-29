@@ -41,7 +41,7 @@ async function waitForDeploymentStatus(
     if (deployment && targetStatuses.includes(deployment.status)) {
       return deployment.status;
     }
-    await sleep(1000);
+    await sleep(150);
   }
   throw new Error(`Timeout waiting for deployment ${deploymentId}`);
 }
@@ -148,14 +148,12 @@ describe("zero-downtime deploy", () => {
     ]);
     expect(status2).toBe("running");
 
-    await sleep(5000);
-
-    const v1After = await db
-      .selectFrom("deployments")
-      .select("status")
-      .where("id", "=", deploy1Id)
-      .executeTakeFirst();
-    expect(v1After?.status).toBe("stopped");
+    const v1AfterStatus = await waitForDeploymentStatus(
+      deploy1Id,
+      ["stopped"],
+      15000,
+    );
+    expect(v1AfterStatus).toBe("stopped");
 
     if (v1?.containerId) {
       const containerStatus = await getContainerStatus(v1.containerId);
@@ -192,7 +190,7 @@ describe("zero-downtime deploy", () => {
       .set({
         imageUrl: "nginx:alpine",
         healthCheckPath: "/nonexistent-path-that-will-fail",
-        healthCheckTimeout: 5,
+        healthCheckTimeout: 2,
       })
       .where("id", "=", ZD_SERVICE_ID)
       .execute();
@@ -398,7 +396,7 @@ describe("drain and replica cleanup", () => {
     await db
       .updateTable("services")
       .set({
-        drainTimeout: 3,
+        drainTimeout: 1,
         replicaCount: 1,
         currentDeploymentId: null,
       })
@@ -435,7 +433,7 @@ describe("drain and replica cleanup", () => {
       .where("id", "=", deploy2Id)
       .execute();
 
-    await sleep(5000);
+    await sleep(1800);
 
     if (v1?.containerId) {
       const containerStatus = await getContainerStatus(v1.containerId);
@@ -481,7 +479,7 @@ describe("drain and replica cleanup", () => {
     ]);
     expect(status2).toBe("running");
 
-    await sleep(5000);
+    await waitForDeploymentStatus(deploy1Id, ["stopped"], 15000);
 
     const v1ReplicasAfter = await db
       .selectFrom("replicas")

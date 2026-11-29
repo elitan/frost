@@ -57,7 +57,7 @@ api() {
 
 wait_for_deployment() {
   local DEPLOYMENT_ID=$1
-  local MAX=${2:-30}
+  local MAX=${2:-150}
   for i in $(seq 1 $MAX); do
     STATUS=$(api "$BASE_URL/api/deployments/$DEPLOYMENT_ID" | jq -r '.status')
     echo "  Status: $STATUS"
@@ -68,7 +68,7 @@ wait_for_deployment() {
       api "$BASE_URL/api/deployments/$DEPLOYMENT_ID" | jq
       return 1
     fi
-    sleep 5
+    sleep 1
   done
   echo "Deployment timed out"
   return 1

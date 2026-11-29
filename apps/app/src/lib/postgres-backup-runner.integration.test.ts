@@ -38,7 +38,7 @@ async function stopPostgres(): Promise<void> {
 }
 
 async function waitForPostgresReady(): Promise<void> {
-  for (let attempt = 1; attempt <= 60; attempt += 1) {
+  for (let attempt = 1; attempt <= 240; attempt += 1) {
     try {
       await execAsync(
         `docker exec ${POSTGRES_CONTAINER} pg_isready -h 127.0.0.1 -U frost -d frost_main`,
@@ -46,7 +46,7 @@ async function waitForPostgresReady(): Promise<void> {
       return;
     } catch {
       await new Promise(function wait(resolve) {
-        setTimeout(resolve, 1000);
+        setTimeout(resolve, 250);
       });
     }
   }
@@ -82,14 +82,18 @@ async function startPostgresOrSkip(): Promise<boolean> {
   }
 }
 
-const s3Server = await startGarageTestS3Server({
-  containerName: S3_CONTAINER,
-  port: S3_PORT,
-  bucket: S3_BUCKET,
-});
-const postgresReady = s3Server ? await startPostgresOrSkip() : false;
+const [s3Server, postgresReady] = await Promise.all([
+  startGarageTestS3Server({
+    containerName: S3_CONTAINER,
+    port: S3_PORT,
+    bucket: S3_BUCKET,
+  }),
+  startPostgresOrSkip(),
+]);
 if (s3Server && !postgresReady) {
   await s3Server.stop();
+} else if (!s3Server && postgresReady) {
+  await stopPostgres();
 }
 
 describe.skipIf(s3Server === null || !postgresReady)(

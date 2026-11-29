@@ -7,6 +7,7 @@ import {
 } from "./docker";
 import { syncCaddyConfig as syncCaddyConfigDefault } from "./domains";
 import { withLock } from "./keyed-lock";
+import { scaleToZeroMinutesToMs } from "./scale-to-zero-timing";
 import {
   reconcileServiceActivators as reconcileServiceActivatorsDefault,
   startServiceActivator as startServiceActivatorDefault,
@@ -127,7 +128,9 @@ export function isServiceIdleDue(input: {
   now: number;
 }): boolean {
   const idleSince = Math.max(input.lastActivityAt ?? 0, input.liveSince);
-  return input.now - idleSince >= input.scaleToZeroMinutes * 60_000;
+  return (
+    input.now - idleSince >= scaleToZeroMinutesToMs(input.scaleToZeroMinutes)
+  );
 }
 
 function runningServicesQuery() {

@@ -1,9 +1,55 @@
 #!/bin/bash
 
+sort_e2e_groups_lpt() {
+  # Longest-Processing-Time-First ordering so slow groups start immediately
+  # instead of straggling at the tail of the pool.
+  local priority_order=(
+    "group-34-database-scale-to-zero"
+    "group-07-database"
+    "group-32-scale-to-zero"
+    "group-33-internal-wake"
+    "group-19-templates"
+    "group-30-postgres-zfs-branching"
+    "group-26-replicas"
+    "group-27-replica-logs"
+    "group-14-volumes"
+    "group-10-race"
+    "group-16-concurrent"
+    "group-06-webhook"
+  )
+  local ordered=()
+  local remaining=("${ALL_GROUPS[@]}")
+  local wanted idx path name
+
+  for wanted in "${priority_order[@]}"; do
+    local next_remaining=()
+    for idx in "${!remaining[@]}"; do
+      path="${remaining[$idx]}"
+      name=$(basename "$path" .sh)
+      if [ "$name" = "$wanted" ]; then
+        ordered+=("$path")
+      else
+        next_remaining+=("$path")
+      fi
+    done
+    remaining=("${next_remaining[@]}")
+  done
+
+  for path in "${remaining[@]}"; do
+    ordered+=("$path")
+  done
+
+  ALL_GROUPS=("${ordered[@]}")
+}
+
 run_e2e_group_pool() {
   if ! [[ "$BATCH_SIZE" =~ ^[0-9]+$ ]] || [ "$BATCH_SIZE" -lt 1 ]; then
     echo "Error: batch size must be a positive integer, got '$BATCH_SIZE'"
     exit 1
+  fi
+
+  if [ "${E2E_PRESERVE_ORDER:-0}" != "1" ]; then
+    sort_e2e_groups_lpt
   fi
 
   local total=${#ALL_GROUPS[@]}
@@ -75,12 +121,12 @@ run_e2e_group_pool() {
       duration=$((ended_at - started_at))
 
       if wait "$pid"; then
-        echo "✓ $finished_group passed"
+        echo "✓ $finished_group passed (${duration}s)"
         if declare -F record_result > /dev/null; then
           record_result "$finished_group" "passed" "$duration" 1
         fi
       else
-        echo "✗ $finished_group FAILED"
+        echo "✗ $finished_group FAILED (${duration}s)"
         if declare -F record_result > /dev/null; then
           record_result "$finished_group" "failed" "$duration" 1
         fi

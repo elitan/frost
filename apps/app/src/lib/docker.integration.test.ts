@@ -87,13 +87,18 @@ describe("health check integration", () => {
     });
     expect(run.success).toBe(true);
 
-    await new Promise((r) => setTimeout(r, 2000));
+    const tcpReady = await waitForHealthy({
+      containerId: run.containerId,
+      port: TEST_PORT,
+      timeoutSeconds: 10,
+    });
+    expect(tcpReady).toBe(true);
 
     const healthy = await waitForHealthy({
       containerId: run.containerId,
       port: TEST_PORT,
       path: "/nonexistent",
-      timeoutSeconds: 3,
+      timeoutSeconds: 1,
     });
 
     expect(healthy).toBe(false);
@@ -112,7 +117,7 @@ describe("health check integration", () => {
     const healthy = await waitForHealthy({
       containerId: run.containerId,
       port: TEST_PORT + 1,
-      timeoutSeconds: 3,
+      timeoutSeconds: 1,
     });
 
     expect(healthy).toBe(false);

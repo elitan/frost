@@ -7,6 +7,7 @@ import {
 import { getDatabaseTargetGatewayActiveConnections } from "./database-target-gateway";
 import type { DatabaseTargetStoppedReason } from "./database-target-status";
 import { db } from "./db";
+import { scaleToZeroMinutesToMs } from "./scale-to-zero-timing";
 
 function getCheckIntervalMs(): number {
   const value = Number.parseInt(
@@ -89,7 +90,9 @@ export function isDatabaseTargetIdleDue(input: {
 }): boolean {
   const now = input.now ?? Date.now();
   const lastActivityAt = input.lastActivityAt ?? input.createdAt;
-  return now - lastActivityAt >= input.scaleToZeroMinutes * 60 * 1000;
+  return (
+    now - lastActivityAt >= scaleToZeroMinutesToMs(input.scaleToZeroMinutes)
+  );
 }
 
 function scaleToZeroTargetsQuery() {

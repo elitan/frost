@@ -72,6 +72,7 @@ import {
   resolvePostgresStorageMountPath,
   swapPostgresStorageFromStaged,
 } from "./postgres-branching/postgres-branch-runtime";
+import { scaleToZeroMinutesToSeconds } from "./scale-to-zero-timing";
 import type {
   ServiceAttentionStatus,
   ServiceRuntimeStatus,
@@ -2126,7 +2127,7 @@ export async function sleepIdleDatabaseTargetUnlocked(input: {
     return true;
   }
 
-  const minIdleSeconds = target.scaleToZeroMinutes * 60;
+  const minIdleSeconds = scaleToZeroMinutesToSeconds(target.scaleToZeroMinutes);
   const providerRef = parseProviderRef(target.providerRefJson);
   const status = await controlDatabaseProxy(target.id, "status");
   if (!status.ok) {

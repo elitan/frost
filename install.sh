@@ -3,6 +3,7 @@ set -e
 
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
+export NEEDRESTART_SUSPEND=1
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -107,7 +108,7 @@ fi
 if ! command -v zfs &> /dev/null || ! command -v zpool &> /dev/null; then
   timer "Installing zfsutils-linux..."
   apt-get -o DPkg::Lock::Timeout=600 update -qq
-  apt-get -o DPkg::Lock::Timeout=600 install -y -qq zfsutils-linux > /dev/null || true
+  apt-get -o DPkg::Lock::Timeout=600 install -y -qq --no-install-recommends zfsutils-linux > /dev/null || true
 fi
 
 # Install Docker if not present
@@ -189,7 +190,12 @@ if ! caddy_cloudflare_version_ok; then
 
   systemctl stop caddy 2>/dev/null || true
   mv -f "$CADDY_TMP" /usr/bin/caddy
+else
+  timer "Caddy DNS modules present"
+fi
 
+CADDY_UNIT=/etc/systemd/system/caddy.service
+if [ ! -f "$CADDY_UNIT" ]; then
   timer "Configuring Caddy service..."
   # Frost owns Caddy's config via the admin API (POST /load), which Caddy
   # autosaves. `--resume` restarts from that autosave and only falls back to
@@ -198,7 +204,7 @@ if ! caddy_cloudflare_version_ok; then
   groupadd --system caddy 2>/dev/null || true
   useradd --system --gid caddy --create-home --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy 2>/dev/null || true
 
-  cat > /etc/systemd/system/caddy.service << 'CADDY_SERVICE'
+  cat > "$CADDY_UNIT" << 'CADDY_SERVICE'
 [Unit]
 Description=Caddy
 After=network.target network-online.target
@@ -223,15 +229,11 @@ CADDY_SERVICE
   mkdir -p /etc/caddy
   systemctl daemon-reload
   systemctl enable caddy
-else
-  timer "Caddy DNS modules present"
+elif grep -q '^ExecStart=/usr/bin/caddy run --environ --config /etc/caddy/Caddyfile$' "$CADDY_UNIT"; then
   # Migrate units written by older installers (see comment above)
-  CADDY_UNIT=/etc/systemd/system/caddy.service
-  if [ -f "$CADDY_UNIT" ] && grep -q '^ExecStart=/usr/bin/caddy run --environ --config /etc/caddy/Caddyfile$' "$CADDY_UNIT"; then
-    sed -i 's|^ExecStart=/usr/bin/caddy run --environ --config /etc/caddy/Caddyfile$|ExecStart=/usr/bin/caddy run --environ --resume --config /etc/caddy/Caddyfile|' "$CADDY_UNIT"
-    sed -i '\|^ExecReload=/usr/bin/caddy reload --config /etc/caddy/Caddyfile|d' "$CADDY_UNIT"
-    systemctl daemon-reload
-  fi
+  sed -i 's|^ExecStart=/usr/bin/caddy run --environ --config /etc/caddy/Caddyfile$|ExecStart=/usr/bin/caddy run --environ --resume --config /etc/caddy/Caddyfile|' "$CADDY_UNIT"
+  sed -i '\|^ExecReload=/usr/bin/caddy reload --config /etc/caddy/Caddyfile|d' "$CADDY_UNIT"
+  systemctl daemon-reload
 fi
 
 is_valid_ipv4() {
@@ -249,14 +251,18 @@ is_valid_ipv4() {
 }
 
 get_public_ipv4() {
+  if [ -n "${FROST_PUBLIC_IP:-}" ] && is_valid_ipv4 "$FROST_PUBLIC_IP"; then
+    echo "$FROST_PUBLIC_IP"
+    return 0
+  fi
   local candidate=""
   for url in \
-    "https://ifconfig.me/ip" \
     "https://api.ipify.org" \
+    "https://checkip.amazonaws.com" \
     "https://ipv4.icanhazip.com" \
-    "https://checkip.amazonaws.com"
+    "https://ifconfig.me/ip"
   do
-    candidate=$(curl -4 -fsSL "$url" 2>/dev/null | tr -d '\r' | tr -d '\n' || true)
+    candidate=$(curl -4 -fsSL --connect-timeout 3 --max-time 5 "$url" 2>/dev/null | tr -d '\r' | tr -d '\n' || true)
     if is_valid_ipv4 "$candidate"; then
       echo "$candidate"
       return 0
@@ -280,6 +286,10 @@ ensure_activator_image() {
     *) arch="" ;;
   esac
   sed -i '/^FROST_ACTIVATOR_IMAGE=frost-activator:source$/d' "$env_file" 2>/dev/null || true
+  if [ "${FROST_ACTIVATOR_PREBUILT:-}" = "1" ] && docker image inspect frost-activator:source > /dev/null 2>&1; then
+    echo "FROST_ACTIVATOR_IMAGE=frost-activator:source" >> "$env_file"
+    return 0
+  fi
   if [ -f "$FROST_DIR/apps/activator/Dockerfile" ]; then
     if docker build -q -t frost-activator:source "$FROST_DIR/apps/activator" > /dev/null; then
       echo "FROST_ACTIVATOR_IMAGE=frost-activator:source" >> "$env_file"
@@ -456,6 +466,18 @@ NODE_ENV=production
 # Bind loopback only; Caddy proxies public traffic to localhost:3000
 HOSTNAME=$FROST_BIND_HOST
 EOF
+  for opt_var in \
+    FROST_SCALE_TO_ZERO_MINUTE_MS \
+    FROST_SCALE_TO_ZERO_INTERVAL_MS \
+    FROST_DATABASE_POLICY_INTERVAL_MS \
+    FROST_RECONCILE_INTERVAL_MS \
+    FROST_SKIP_TYPECHECK \
+    FROST_ACTIVATOR_PREBUILT
+  do
+    if [ -n "${!opt_var:-}" ]; then
+      echo "${opt_var}=${!opt_var}" >> "$FROST_DIR/.env"
+    fi
+  done
 )
 chmod 600 "$FROST_DIR/.env"
 
@@ -553,10 +575,17 @@ systemctl restart frost
 
 # Wait for Frost to start
 timer "Waiting for Frost to start..."
-sleep 3
+FROST_STARTED=false
+for _ in $(seq 1 20); do
+  if curl -fsS -o /dev/null http://localhost:3000/api/health 2>/dev/null; then
+    FROST_STARTED=true
+    break
+  fi
+  sleep 0.5
+done
 
 # Health check
-if curl -s -o /dev/null -w "" http://localhost:3000 2>/dev/null; then
+if [ "$FROST_STARTED" = true ]; then
   timer "Frost is running"
 else
   echo -e "${YELLOW}Warning: Could not reach Frost. Check: journalctl -u frost -f${NC}"
