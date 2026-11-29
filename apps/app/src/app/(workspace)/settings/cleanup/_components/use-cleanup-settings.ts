@@ -108,7 +108,15 @@ export function useCleanupSettings() {
 
   async function runCleanup(): Promise<void> {
     if (demoMode) return;
-    await runMutation.mutateAsync({});
+    try {
+      await runMutation.mutateAsync({});
+    } catch (err) {
+      toast.error(
+        err instanceof Error && err.message
+          ? err.message
+          : "Failed to run cleanup",
+      );
+    }
   }
 
   return {

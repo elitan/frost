@@ -770,8 +770,13 @@ async function createTargetRuntime(input: {
     targetId: input.targetId,
   });
   const memoryLimit =
-    input.memoryLimit ?? input.templateRef?.memoryLimit ?? null;
-  const cpuLimit = input.cpuLimit ?? input.templateRef?.cpuLimit ?? null;
+    input.memoryLimit !== undefined
+      ? input.memoryLimit
+      : (input.templateRef?.memoryLimit ?? null);
+  const cpuLimit =
+    input.cpuLimit !== undefined
+      ? input.cpuLimit
+      : (input.templateRef?.cpuLimit ?? null);
   const triedPorts = new Set<number>(input.excludedHostPorts);
   const hostPortsToTry: number[] = [];
 
@@ -2729,32 +2734,63 @@ async function patchDatabaseTargetRuntimeSettingsUnlocked(input: {
   const scaleToZeroToggled =
     (target.scaleToZeroMinutes !== null) !== (nextScaleToZeroMinutes !== null);
 
-  if (input.memoryLimit === null || input.cpuLimit === null) {
-    throw new Error("Clearing branch limits is not supported yet");
-  }
-
+  let recreatedForResourceLimits = false;
   if (input.memoryLimit !== undefined || input.cpuLimit !== undefined) {
     const providerRef = parseProviderRef(target.providerRefJson);
-    const nextMemoryLimit = input.memoryLimit ?? providerRef.memoryLimit;
-    const nextCpuLimit = input.cpuLimit ?? providerRef.cpuLimit;
-    const memoryLimit =
+    const nextMemoryLimit =
       input.memoryLimit === undefined
-        ? undefined
-        : (nextMemoryLimit ?? undefined);
-    const cpuLimit =
-      input.cpuLimit === undefined ? undefined : (nextCpuLimit ?? undefined);
+        ? providerRef.memoryLimit
+        : input.memoryLimit;
+    const nextCpuLimit =
+      input.cpuLimit === undefined ? providerRef.cpuLimit : input.cpuLimit;
 
-    await updateTargetContainerResources({
-      containerName: providerRef.containerName,
-      memoryLimit,
-      cpuLimit,
-    });
+    if (nextMemoryLimit !== null && input.memoryLimit !== undefined) {
+      assertMemoryLimit(nextMemoryLimit);
+    }
 
-    const nextProviderRef: ProviderRef = {
+    let nextProviderRef: ProviderRef = {
       ...providerRef,
       memoryLimit: nextMemoryLimit,
       cpuLimit: nextCpuLimit,
     };
+
+    const clearingLimit =
+      (input.memoryLimit === null && providerRef.memoryLimit !== null) ||
+      (input.cpuLimit === null && providerRef.cpuLimit !== null);
+
+    if (target.lifecycleStatus === "active" && !scaleToZeroToggled) {
+      if (clearingLimit) {
+        const recreated = await recreateTargetRuntime({
+          database,
+          target,
+          providerRef: nextProviderRef,
+          fixedHostPort: getTargetRuntimeHostPort(target, providerRef),
+        });
+        await waitForTargetReady(database.engine as DatabaseEngine, recreated);
+        applyProviderRefRuntimePorts({
+          target,
+          previousProviderRef: providerRef,
+          nextProviderRef: recreated,
+        });
+        nextProviderRef = recreated;
+        recreatedForResourceLimits = true;
+      } else {
+        const memoryLimit =
+          input.memoryLimit === undefined
+            ? undefined
+            : (nextMemoryLimit ?? undefined);
+        const cpuLimit =
+          input.cpuLimit === undefined
+            ? undefined
+            : (nextCpuLimit ?? undefined);
+
+        await updateTargetContainerResources({
+          containerName: providerRef.containerName,
+          memoryLimit,
+          cpuLimit,
+        });
+      }
+    }
 
     await db
       .updateTable("databaseTargets")
@@ -2895,7 +2931,10 @@ async function patchDatabaseTargetRuntimeSettingsUnlocked(input: {
 
   if (
     database.engine === "postgres" &&
-    (nameChanged || hostnameChanged || scaleToZeroToggled)
+    (nameChanged ||
+      hostnameChanged ||
+      scaleToZeroToggled ||
+      recreatedForResourceLimits)
   ) {
     await reconnectPostgresDatabaseNetwork(database);
   }

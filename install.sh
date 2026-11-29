@@ -145,9 +145,6 @@ CADDY_VERSION="v2.10.2"
 if ! caddy list-modules 2>/dev/null | grep -q "dns.providers.cloudflare"; then
   timer "Downloading Caddy ${CADDY_VERSION} with DNS modules..."
 
-  systemctl stop caddy 2>/dev/null || true
-  rm -f /usr/bin/caddy
-
   ARCH=$(uname -m)
   case $ARCH in
     x86_64) CADDY_ARCH="amd64" ;;
@@ -155,8 +152,15 @@ if ! caddy list-modules 2>/dev/null | grep -q "dns.providers.cloudflare"; then
     *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
   esac
 
-  curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=${CADDY_ARCH}&p=github.com/caddy-dns/cloudflare&version=${CADDY_VERSION}" -o /usr/bin/caddy
-  chmod +x /usr/bin/caddy
+  CADDY_TMP=$(mktemp /tmp/caddy.XXXXXX)
+  if ! curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=${CADDY_ARCH}&p=github.com/caddy-dns/cloudflare&version=${CADDY_VERSION}" -o "$CADDY_TMP"; then
+    rm -f "$CADDY_TMP"
+    exit 1
+  fi
+  chmod +x "$CADDY_TMP"
+
+  systemctl stop caddy 2>/dev/null || true
+  mv -f "$CADDY_TMP" /usr/bin/caddy
 
   timer "Configuring Caddy service..."
   # Frost owns Caddy's config via the admin API (POST /load), which Caddy
@@ -411,7 +415,9 @@ if [ -n "$ZFS_POOL" ] && command -v zfs &> /dev/null && command -v zpool &> /dev
 fi
 
 # Create .env file
-cat > "$FROST_DIR/.env" << EOF
+(
+  umask 077
+  cat > "$FROST_DIR/.env" << EOF
 FROST_JWT_SECRET=$FROST_JWT_SECRET
 FROST_SETUP_TOKEN=$FROST_SETUP_TOKEN
 FROST_DATA_DIR=$FROST_DIR/data
@@ -422,6 +428,8 @@ NODE_ENV=production
 # Bind loopback only; Caddy proxies public traffic to localhost:3000
 HOSTNAME=$FROST_BIND_HOST
 EOF
+)
+chmod 600 "$FROST_DIR/.env"
 
 # For branch mode, symlink .env to apps/app so it's accessible when running from there
 if [ "$USE_TARBALL" = false ] && [ -d "$FROST_DIR/apps/app" ]; then

@@ -24,9 +24,9 @@ import {
   useWakeService,
 } from "@/hooks/use-services";
 import type { Deployment, EnvVar, Service } from "@/lib/api";
-import { api } from "@/lib/api";
 import { buildConnectionString } from "@/lib/connection-strings";
 import { getCurrentDeployment } from "@/lib/deployment-utils";
+import { orpc } from "@/lib/orpc-client";
 import { getPreferredDomain } from "@/lib/service-url";
 import { copyText } from "@/lib/utils";
 import { RuntimeMetricsCard } from "./runtime-metrics-card";
@@ -111,10 +111,7 @@ export function SidebarOverview({ service }: SidebarOverviewProps) {
   const deployMutation = useDeployService(service.id, service.environmentId);
   const wakeMutation = useWakeService(service.id, service.environmentId);
 
-  const { data: settings } = useQuery({
-    queryKey: ["settings"],
-    queryFn: () => api.settings.get(),
-  });
+  const { data: settings } = useQuery(orpc.settings.get.queryOptions());
   const serverIp = settings?.serverIp ?? null;
 
   const { data: domains = [] } = useDomains(service.id);
@@ -125,6 +122,17 @@ export function SidebarOverview({ service }: SidebarOverviewProps) {
   const latestDeployment = service.latestDeployment;
 
   const githubRepo = getGitHubRepoFromUrl(service.repoUrl);
+
+  async function handleDeploy() {
+    try {
+      await deployMutation.mutateAsync();
+      toast.success("Deployment started");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to start deployment",
+      );
+    }
+  }
 
   if (!latestDeployment) {
     return (
@@ -141,7 +149,7 @@ export function SidebarOverview({ service }: SidebarOverviewProps) {
               </p>
             </div>
             <Button
-              onClick={() => deployMutation.mutateAsync()}
+              onClick={() => void handleDeploy()}
               disabled={deployMutation.isPending}
               className="w-full"
             >

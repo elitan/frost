@@ -46,7 +46,6 @@ export function useBuildLogs({
       if (!deploymentId || !enabled) return;
 
       disconnect();
-      shouldReconnectRef.current = shouldReconnect;
       setLogs([]);
       setError(null);
 
@@ -97,7 +96,7 @@ export function useBuildLogs({
         }
       };
     },
-    [deploymentId, disconnect, enabled, shouldReconnect],
+    [deploymentId, disconnect, enabled],
   );
 
   useEffect(

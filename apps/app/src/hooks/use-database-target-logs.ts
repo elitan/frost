@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 interface UseDatabaseTargetLogsOptions {
   databaseId: string;
   targetId: string;
+  enabled?: boolean;
 }
 
 interface UseDatabaseTargetLogsResult {
@@ -19,6 +20,7 @@ const RECONNECT_DELAY = 2000;
 export function useDatabaseTargetLogs({
   databaseId,
   targetId,
+  enabled = true,
 }: UseDatabaseTargetLogsOptions): UseDatabaseTargetLogsResult {
   const [logs, setLogs] = useState<string[]>([]);
   const [isConnected, setIsConnected] = useState(false);
@@ -44,7 +46,7 @@ export function useDatabaseTargetLogs({
 
   const connect = useCallback(
     function connect() {
-      if (!databaseId || !targetId) return;
+      if (!databaseId || !targetId || !enabled) return;
 
       disconnect();
       shouldReconnectRef.current = true;
@@ -109,15 +111,17 @@ export function useDatabaseTargetLogs({
         }
       };
     },
-    [databaseId, targetId, disconnect],
+    [databaseId, targetId, enabled, disconnect],
   );
 
   useEffect(() => {
-    if (databaseId && targetId) {
+    if (databaseId && targetId && enabled) {
       connect();
+    } else {
+      disconnect();
     }
     return disconnect;
-  }, [databaseId, targetId, connect, disconnect]);
+  }, [databaseId, targetId, enabled, connect, disconnect]);
 
   return { logs, isConnected, error };
 }

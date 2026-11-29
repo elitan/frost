@@ -42,6 +42,7 @@ export function RepoSelector({ onSelect }: RepoSelectorProps) {
     data,
     isLoading: loading,
     error: queryError,
+    refetch,
   } = useQuery({
     ...orpc.github.repos.queryOptions({}),
     retry: false,
@@ -49,8 +50,9 @@ export function RepoSelector({ onSelect }: RepoSelectorProps) {
 
   const owners = data?.owners ?? [];
   const repos = data?.repos ?? [];
-  const connected = !queryError && data !== undefined;
   const error = queryError instanceof Error ? queryError.message : "";
+  const notConnected = error === "GitHub App not connected";
+  const connected = !queryError && data !== undefined;
 
   const effectiveSelectedOwner =
     selectedOwner ?? (owners.length > 0 ? owners[0].login : null);
@@ -87,7 +89,7 @@ export function RepoSelector({ onSelect }: RepoSelectorProps) {
     );
   }
 
-  if (!connected && !loading) {
+  if (notConnected || (!connected && !error)) {
     return (
       <div className="rounded-lg border border-neutral-800 bg-neutral-900/50 p-6 text-center">
         <Github className="mx-auto h-8 w-8 text-neutral-500" />
@@ -111,7 +113,7 @@ export function RepoSelector({ onSelect }: RepoSelectorProps) {
           size="sm"
           variant="outline"
           className="mt-3"
-          onClick={() => window.location.reload()}
+          onClick={() => void refetch()}
         >
           Retry
         </Button>

@@ -2,6 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { ServiceSidebar } from "../../../../../../_components/service-sidebar";
+import { isSettingsTab } from "../../../../../../_components/sidebar-settings";
 
 export default function ServiceSettingsSectionPage() {
   const params = useParams();
@@ -9,6 +10,10 @@ export default function ServiceSettingsSectionPage() {
   const projectId = params.id as string;
   const envId = params.envId as string;
   const serviceId = params.serviceId as string;
+  const rawSection =
+    typeof params.section === "string" ? params.section : undefined;
+  const initialSettingsTab =
+    rawSection && isSettingsTab(rawSection) ? rawSection : undefined;
 
   return (
     <div className="h-full min-h-0 overflow-hidden">
@@ -16,6 +21,7 @@ export default function ServiceSettingsSectionPage() {
         projectId={projectId}
         serviceId={serviceId}
         initialTab="settings"
+        initialSettingsTab={initialSettingsTab}
         onClose={function onClose() {
           router.push(`/projects/${projectId}/environments/${envId}`);
         }}

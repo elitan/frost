@@ -132,7 +132,7 @@ export function GitHubSection() {
 
         {errorParam && (
           <StatusNotice tone="danger" icon={<XCircle className="h-5 w-5" />}>
-            {decodeURIComponent(errorParam)}
+            {errorParam}
           </StatusNotice>
         )}
 

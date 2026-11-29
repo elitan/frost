@@ -349,7 +349,7 @@ export function DatabaseBackupSettingsPanel({
     });
   }
 
-  async function saveConfig() {
+  async function saveConfig(): Promise<boolean> {
     const providerFields = resolveProviderFields(form);
 
     try {
@@ -380,14 +380,19 @@ export function DatabaseBackupSettingsPanel({
         };
       });
       toast.success("Backup settings saved");
+      return true;
     } catch (error) {
       toast.error(toErrorMessage(error, "Failed to save backup settings"));
+      return false;
     }
   }
 
   async function testConnection() {
+    const saved = await saveConfig();
+    if (!saved) {
+      return;
+    }
     try {
-      await saveConfig();
       await testConnectionMutation.mutateAsync();
       toast.success("S3 connection works");
     } catch (error) {

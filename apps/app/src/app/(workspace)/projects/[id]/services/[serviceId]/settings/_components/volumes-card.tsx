@@ -175,7 +175,10 @@ export function VolumesCard({ serviceId }: VolumesCardProps) {
               className="max-w-xs font-mono"
               autoFocus
               onKeyDown={(e) => {
-                if (e.key === "Enter") handleAddVolume();
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddVolume();
+                }
                 if (e.key === "Escape") {
                   setIsAdding(false);
                   setNewPath("");

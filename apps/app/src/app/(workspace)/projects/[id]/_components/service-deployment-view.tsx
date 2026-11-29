@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { DeploymentStatusIndicator } from "@/components/deployment-status-indicator";
 import { LogConnectionStatus, LogViewer } from "@/components/log-viewer";
 import { RelativeTime } from "@/components/relative-time";
@@ -28,8 +28,11 @@ export function ServiceDeploymentView({
   deploymentId,
   onBack,
 }: ServiceDeploymentViewProps) {
-  const { data: service } = useService(serviceId, { refetchInterval: 2000 });
-  const { data: deployments = [] } = useDeployments(serviceId);
+  const { data: service, isLoading: isServiceLoading } = useService(serviceId, {
+    refetchInterval: 2000,
+  });
+  const { data: deployments = [], isLoading: isDeploymentsLoading } =
+    useDeployments(serviceId);
   const deployment =
     deployments.find(function findDeployment(candidate) {
       return candidate.id === deploymentId;
@@ -54,6 +57,14 @@ export function ServiceDeploymentView({
   });
 
   if (!service || !deployment) {
+    if (isServiceLoading || isDeploymentsLoading) {
+      return (
+        <div className="flex h-full items-center justify-center p-6 text-neutral-400">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          <span className="text-sm">Loading deployment...</span>
+        </div>
+      );
+    }
     return (
       <div className="flex h-full items-center justify-center p-6">
         <Card className="w-full max-w-md border-neutral-800 bg-neutral-900">

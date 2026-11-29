@@ -326,7 +326,14 @@ export function useDeployDatabaseTarget(databaseId: string, targetId: string) {
           input: { databaseId, targetId },
         }),
       });
-      await queryClient.refetchQueries();
+      await queryClient.refetchQueries({
+        queryKey: orpc.databases.listTargets.key({ input: { databaseId } }),
+      });
+      await queryClient.refetchQueries({
+        queryKey: orpc.databases.getTargetConnection.key({
+          input: { databaseId, targetId },
+        }),
+      });
     },
   });
 }
@@ -354,7 +361,14 @@ export function usePatchDatabaseTargetRuntimeSettings(
           input: { databaseId, targetId },
         }),
       });
-      await queryClient.refetchQueries();
+      await queryClient.refetchQueries({
+        queryKey: orpc.databases.listTargets.key({ input: { databaseId } }),
+      });
+      await queryClient.refetchQueries({
+        queryKey: orpc.databases.getTargetConnection.key({
+          input: { databaseId, targetId },
+        }),
+      });
       await queryClient.refetchQueries({
         queryKey: orpc.databases.listTargetDeployments.key({
           input: { databaseId, targetId },
