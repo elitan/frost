@@ -178,9 +178,27 @@ const TARGET_READY_DELAY_MS = 1000;
 const IMPORT_COMMAND_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 const IMPORT_COMMAND_KILL_GRACE_MS = 10_000;
 const IMPORT_STDERR_BUFFER_LIMIT_BYTES = 1024 * 1024;
-const activeImportJobs = new Set<string>();
-const activeVerifyJobs = new Set<string>();
-const supportedExtensionsPromises = new Map<string, Promise<Set<string>>>();
+const globalImportState = globalThis as typeof globalThis & {
+  __frostActiveImportJobs?: Set<string>;
+  __frostActiveVerifyJobs?: Set<string>;
+  __frostSupportedExtensionsPromises?: Map<string, Promise<Set<string>>>;
+};
+if (!globalImportState.__frostActiveImportJobs) {
+  globalImportState.__frostActiveImportJobs = new Set<string>();
+}
+if (!globalImportState.__frostActiveVerifyJobs) {
+  globalImportState.__frostActiveVerifyJobs = new Set<string>();
+}
+if (!globalImportState.__frostSupportedExtensionsPromises) {
+  globalImportState.__frostSupportedExtensionsPromises = new Map<
+    string,
+    Promise<Set<string>>
+  >();
+}
+const activeImportJobs = globalImportState.__frostActiveImportJobs;
+const activeVerifyJobs = globalImportState.__frostActiveVerifyJobs;
+const supportedExtensionsPromises =
+  globalImportState.__frostSupportedExtensionsPromises;
 
 function getDefaultPostgresImage(): string {
   return process.env.FROST_POSTGRES_IMAGE ?? "postgres:16";
@@ -762,9 +780,13 @@ function createJobLogger(jobId: string): {
       return;
     }
 
-    flushChain = flushChain.then(function flushBufferedLines() {
-      return appendImportLog(jobId, lines.join("\n"));
-    });
+    flushChain = flushChain
+      .then(function flushBufferedLines() {
+        return appendImportLog(jobId, lines.join("\n"));
+      })
+      .catch(function onFlushError(error) {
+        console.error("[postgres-import] Failed to flush import logs:", error);
+      });
   }
 
   return {
@@ -1060,7 +1082,10 @@ async function listSupportedExtensions(image: string): Promise<Set<string>> {
       });
 
     return new Set(extensionNames);
-  })();
+  })().catch(function evictOnFailure(error) {
+    supportedExtensionsPromises.delete(image);
+    throw error;
+  });
 
   supportedExtensionsPromises.set(image, nextPromise);
   return await nextPromise;
@@ -1496,7 +1521,7 @@ async function restoreDumpIntoTarget(input: {
       buildTargetPsqlArgs(
         input.providerRef,
         "postgres",
-        `DROP DATABASE IF EXISTS ${quoteIdentifier(input.providerRef.database)};`,
+        `DROP DATABASE IF EXISTS ${quoteIdentifier(input.providerRef.database)} WITH (FORCE);`,
       ),
     );
     await runCommand(
@@ -1524,7 +1549,12 @@ async function restoreDumpIntoTarget(input: {
           const nextStep = getImportProgressStepForRestoreLine(line);
           if (nextStep && nextStep !== currentStep) {
             currentStep = nextStep;
-            void input.onStep(nextStep);
+            void input.onStep(nextStep).catch(function onStepError(error) {
+              console.error(
+                "[postgres-import] Failed to update restore step:",
+                error,
+              );
+            });
           }
         },
       },

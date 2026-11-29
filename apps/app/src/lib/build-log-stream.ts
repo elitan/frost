@@ -1,7 +1,16 @@
 import { EventEmitter } from "node:events";
 
-const buildLogEmitter = new EventEmitter();
-buildLogEmitter.setMaxListeners(0);
+const globalBuildLogState = globalThis as typeof globalThis & {
+  __frostBuildLogEmitter?: EventEmitter;
+};
+
+if (!globalBuildLogState.__frostBuildLogEmitter) {
+  const emitter = new EventEmitter();
+  emitter.setMaxListeners(0);
+  globalBuildLogState.__frostBuildLogEmitter = emitter;
+}
+
+const buildLogEmitter = globalBuildLogState.__frostBuildLogEmitter;
 
 function getEventName(deploymentId: string): string {
   return `build-log:${deploymentId}`;

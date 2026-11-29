@@ -3,6 +3,7 @@ import {
   getClientIp,
   isSafeMethod,
   isSameOriginRequest,
+  parseLogTailParam,
 } from "./request-utils";
 
 function req(headers: Record<string, string>, url = "http://frost.test/api/x") {
@@ -64,5 +65,17 @@ describe("isSameOriginRequest", () => {
     expect(isSafeMethod("head")).toBe(true);
     expect(isSafeMethod("POST")).toBe(false);
     expect(isSafeMethod("DELETE")).toBe(false);
+  });
+});
+
+describe("parseLogTailParam", () => {
+  test("clamps and defaults invalid tail values", () => {
+    expect(parseLogTailParam(null)).toBe(100);
+    expect(parseLogTailParam("")).toBe(100);
+    expect(parseLogTailParam("abc")).toBe(100);
+    expect(parseLogTailParam("0")).toBe(100);
+    expect(parseLogTailParam("-5")).toBe(100);
+    expect(parseLogTailParam("250")).toBe(250);
+    expect(parseLogTailParam("999999")).toBe(10_000);
   });
 });

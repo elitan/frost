@@ -42,7 +42,10 @@ export function createRollbackStack(): RollbackStack {
     },
     async run(): Promise<void> {
       for (let index = steps.length - 1; index >= 0; index -= 1) {
-        await steps[index]!().catch(() => undefined);
+        const step = steps[index];
+        if (step) {
+          await step().catch(() => undefined);
+        }
       }
       steps.length = 0;
     },

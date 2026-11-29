@@ -113,7 +113,9 @@ export const github = {
       if (useMock) {
         return MOCK_DATA;
       }
-      throw new Error("GitHub App not connected");
+      throw new ORPCError("BAD_REQUEST", {
+        message: "GitHub App not connected",
+      });
     }
 
     const { owners, repos } = await listInstallationRepos();
@@ -168,9 +170,9 @@ export const github = {
 
       for (const [dir, files] of frostByDir) {
         if (files.length > 1) {
-          throw new Error(
-            `Multiple frost config files found in ${dir === "." ? "root" : dir}: ${files.map((f) => basename(f)).join(", ")}`,
-          );
+          throw new ORPCError("BAD_REQUEST", {
+            message: `Multiple frost config files found in ${dir === "." ? "root" : dir}: ${files.map((f) => basename(f)).join(", ")}`,
+          });
         }
       }
 

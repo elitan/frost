@@ -385,13 +385,29 @@ async function enforceRetention(input: {
     prefix: `${databasePrefix}/`,
   });
 
-  const keysToDelete = objects
-    .filter(function shouldDelete(item) {
+  const groups = new Map<
+    string,
+    Array<{ key: string; lastModified: number | null }>
+  >();
+  for (const item of objects) {
+    const slashIdx = item.key.lastIndexOf("/");
+    const groupKey = slashIdx >= 0 ? item.key.slice(0, slashIdx) : item.key;
+    const list = groups.get(groupKey) ?? [];
+    list.push(item);
+    groups.set(groupKey, list);
+  }
+
+  const keysToDelete: string[] = [];
+  for (const groupItems of groups.values()) {
+    const allExpired = groupItems.every(function isExpired(item) {
       return item.lastModified !== null && item.lastModified < threshold;
-    })
-    .map(function toKey(item) {
-      return item.key;
     });
+    if (allExpired) {
+      for (const item of groupItems) {
+        keysToDelete.push(item.key);
+      }
+    }
+  }
 
   return deleteS3Objects({
     client: input.client,
@@ -556,6 +572,7 @@ export async function runPostgresBackup(
         deletedByRetention,
       };
     } finally {
+      client.destroy?.();
       await rm(tempDir, { recursive: true, force: true });
     }
   } catch (error) {
@@ -585,13 +602,17 @@ export async function testPostgresBackupConnection(
     forcePathStyle: config.s3ForcePathStyle,
   });
 
-  await testS3Connection({
-    client,
-    bucket: config.s3Bucket,
-    prefix: joinS3Key(normalizeS3Prefix(config.s3Prefix), databaseId),
-  });
+  try {
+    await testS3Connection({
+      client,
+      bucket: config.s3Bucket,
+      prefix: joinS3Key(normalizeS3Prefix(config.s3Prefix), databaseId),
+    });
 
-  return { success: true };
+    return { success: true };
+  } finally {
+    client.destroy?.();
+  }
 }
 
 function parseBackupManifest(json: string): PostgresBackupManifest {
@@ -647,45 +668,49 @@ export async function listPostgresBackups(
     secretAccessKey: config.s3SecretAccessKey,
     forcePathStyle: config.s3ForcePathStyle,
   });
-  const prefix = joinS3Key(normalizeS3Prefix(config.s3Prefix), databaseId);
-  const objects = await listS3Objects({
-    client,
-    bucket: config.s3Bucket,
-    prefix: `${prefix}/`,
-  });
-
-  const manifestKeys = objects
-    .map(function toKey(item) {
-      return item.key;
-    })
-    .filter(function isManifest(key) {
-      return key.endsWith("/manifest.json");
+  try {
+    const prefix = joinS3Key(normalizeS3Prefix(config.s3Prefix), databaseId);
+    const objects = await listS3Objects({
+      client,
+      bucket: config.s3Bucket,
+      prefix: `${prefix}/`,
     });
 
-  const items: PostgresBackupListItem[] = [];
-  for (const manifestKey of manifestKeys) {
-    try {
-      const json = await getTextFromS3({
-        client,
-        bucket: config.s3Bucket,
-        key: manifestKey,
+    const manifestKeys = objects
+      .map(function toKey(item) {
+        return item.key;
+      })
+      .filter(function isManifest(key) {
+        return key.endsWith("/manifest.json");
       });
-      const manifest = parseBackupManifest(json);
-      items.push({
-        backupPath: manifestKey,
-        sourceTargetId: manifest.sourceTargetId,
-        sourceTargetName: manifest.sourceTargetName,
-        createdAt: manifest.createdAt,
-        createdAtIso: manifest.createdAtIso,
-        dumpSizeBytes: manifest.dumpSizeBytes,
-        hasGlobals: manifest.globalsKey !== null,
-      });
-    } catch {}
-  }
 
-  return items.sort(function byNewest(left, right) {
-    return right.createdAt - left.createdAt;
-  });
+    const items: PostgresBackupListItem[] = [];
+    for (const manifestKey of manifestKeys) {
+      try {
+        const json = await getTextFromS3({
+          client,
+          bucket: config.s3Bucket,
+          key: manifestKey,
+        });
+        const manifest = parseBackupManifest(json);
+        items.push({
+          backupPath: manifestKey,
+          sourceTargetId: manifest.sourceTargetId,
+          sourceTargetName: manifest.sourceTargetName,
+          createdAt: manifest.createdAt,
+          createdAtIso: manifest.createdAtIso,
+          dumpSizeBytes: manifest.dumpSizeBytes,
+          hasGlobals: manifest.globalsKey !== null,
+        });
+      } catch {}
+    }
+
+    return items.sort(function byNewest(left, right) {
+      return right.createdAt - left.createdAt;
+    });
+  } finally {
+    client.destroy?.();
+  }
 }
 
 async function getTargetByName(input: {
@@ -785,7 +810,7 @@ async function restoreIntoTarget(input: {
     await runShellCommand(
       `docker exec -e PGPASSWORD ${shellEscape(containerName)} ` +
         `psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U ${shellEscape(providerRef.username)} -d postgres ` +
-        `-c ${shellEscape(`DROP DATABASE IF EXISTS ${quoteIdentifier(providerRef.database)};`)}`,
+        `-c ${shellEscape(`DROP DATABASE IF EXISTS ${quoteIdentifier(providerRef.database)} WITH (FORCE);`)}`,
       { env: postgresEnv },
     );
     await runShellCommand(
@@ -834,6 +859,7 @@ export async function restorePostgresBackup(input: {
 
   const lockAcquired = await acquirePostgresBackupLock(input.databaseId);
   if (!lockAcquired) {
+    client.destroy?.();
     throw new Error("A backup or restore is already running");
   }
 
@@ -916,9 +942,11 @@ export async function restorePostgresBackup(input: {
         warnings,
       };
     } finally {
+      client.destroy?.();
       await rm(tempDir, { recursive: true, force: true });
     }
   } finally {
+    client.destroy?.();
     await releasePostgresBackupLock(input.databaseId).catch(
       function onReleaseError(error) {
         console.error(

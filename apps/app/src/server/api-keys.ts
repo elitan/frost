@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/server";
 import { generateApiKey, hashApiKey } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { newApiKeyId } from "@/lib/id";
@@ -21,7 +22,9 @@ export const apiKeys = {
   create: os.apiKeys.create.handler(async ({ input }) => {
     assertDemoWriteAllowed("api key changes");
     if (isSystemApiKeyName(input.name)) {
-      throw new Error("API key names starting with system: are reserved");
+      throw new ORPCError("BAD_REQUEST", {
+        message: "API key names starting with system: are reserved",
+      });
     }
 
     const id = newApiKeyId();

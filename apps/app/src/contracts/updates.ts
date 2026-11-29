@@ -43,7 +43,7 @@ export const updatesContract = {
     .input(
       z.object({
         enabled: z.boolean().optional(),
-        hour: z.number().min(0).max(23).optional(),
+        hour: z.number().int().min(0).max(23).optional(),
       }),
     )
     .output(z.object({ enabled: z.boolean(), hour: z.number() })),

@@ -23,7 +23,7 @@ export const cleanupContract = {
       z.object({
         enabled: z.boolean().optional(),
         schedule: z.string().optional(),
-        retentionDays: z.number().optional(),
+        retentionDays: z.number().int().min(0).optional(),
         pruneDangling: z.boolean().optional(),
         pruneNetworks: z.boolean().optional(),
       }),

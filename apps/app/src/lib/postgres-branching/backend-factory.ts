@@ -44,14 +44,17 @@ export function resolveCopyBasePath(env: NodeJS.ProcessEnv): string {
 
 export function resolveZfsOptions(
   env: NodeJS.ProcessEnv,
-  hostState: ZfsHostState | undefined = detectZfsHostState(),
+  hostState?: ZfsHostState,
 ): ZfsBranchStorageOptions {
   const datasetBase = env.FROST_POSTGRES_ZFS_DATASET_BASE ?? "frost/databases";
+  const configuredPool = env.FROST_POSTGRES_ZFS_POOL;
+  const resolvedHostState =
+    hostState ?? (configuredPool?.trim() ? undefined : detectZfsHostState());
   return {
     pool: resolveZfsPool({
-      configuredPool: env.FROST_POSTGRES_ZFS_POOL,
+      configuredPool,
       datasetBase,
-      hostState,
+      hostState: resolvedHostState,
     }),
     datasetBase,
     mountBase:

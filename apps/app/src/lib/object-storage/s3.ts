@@ -19,6 +19,7 @@ export interface ObjectStorageS3ClientInput {
 
 export interface ObjectStorageS3ListClient {
   send(command: ListObjectsV2Command): Promise<ListObjectsV2CommandOutput>;
+  destroy?: () => void;
 }
 
 export type ObjectStorageS3ClientFactory = (

@@ -313,19 +313,30 @@ export async function testS3Connection(input: {
     contentType: "text/plain",
   });
 
-  const loaded = await getTextFromS3({
-    client: input.client,
-    bucket: input.bucket,
-    key: probeKey,
-  });
+  let caughtError: unknown = null;
+  try {
+    const loaded = await getTextFromS3({
+      client: input.client,
+      bucket: input.bucket,
+      key: probeKey,
+    });
 
-  if (loaded !== probeBody) {
-    throw new Error("S3 probe content mismatch");
+    if (loaded !== probeBody) {
+      throw new Error("S3 probe content mismatch");
+    }
+  } catch (err) {
+    caughtError = err;
+    throw err;
+  } finally {
+    const cleanup = deleteS3Object({
+      client: input.client,
+      bucket: input.bucket,
+      key: probeKey,
+    });
+    if (caughtError !== null) {
+      await cleanup.catch(() => undefined);
+    } else {
+      await cleanup;
+    }
   }
-
-  await deleteS3Object({
-    client: input.client,
-    bucket: input.bucket,
-    key: probeKey,
-  });
 }

@@ -48,3 +48,14 @@ export function isSameOriginRequest(request: Request): boolean {
     return false;
   }
 }
+
+export function parseLogTailParam(
+  raw: string | null,
+  defaultTail = 100,
+  maxTail = 10_000,
+): number {
+  if (!raw) return defaultTail;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return defaultTail;
+  return Math.min(parsed, maxTail);
+}

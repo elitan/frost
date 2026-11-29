@@ -31,9 +31,11 @@ const SETTING_LAST_SNAPSHOT_ERROR = "frost_backup_last_snapshot_error";
 const SETTING_LAST_OFFSITE_AT = "frost_backup_last_offsite_at";
 const SETTING_LAST_OFFSITE_ERROR = "frost_backup_last_offsite_error";
 
-let intervalId: ReturnType<typeof setInterval> | null = null;
-let startupTimer: ReturnType<typeof setTimeout> | null = null;
-let inFlight: Promise<void> | null = null;
+const globalFrostBackupState = globalThis as typeof globalThis & {
+  __frostBackupIntervalId?: ReturnType<typeof setInterval> | null;
+  __frostBackupStartupTimer?: ReturnType<typeof setTimeout> | null;
+  __frostBackupInFlight?: Promise<void> | null;
+};
 
 export interface OffsiteDestination {
   databaseId: string;
@@ -200,8 +202,8 @@ export function runFrostBackupIfDue(
   dbPath: string = getDbPath(),
   now: number = Date.now(),
 ): Promise<void> {
-  if (inFlight) {
-    return inFlight;
+  if (globalFrostBackupState.__frostBackupInFlight) {
+    return globalFrostBackupState.__frostBackupInFlight;
   }
   const latestDaily = listSnapshots(getSnapshotDir(dbPath)).find(
     (snapshot) => snapshot.kind === "daily",
@@ -209,14 +211,14 @@ export function runFrostBackupIfDue(
   if (!isDailySnapshotDue(latestDaily?.createdAt ?? null, now)) {
     return Promise.resolve();
   }
-  inFlight = runDailyBackup(dbPath)
+  globalFrostBackupState.__frostBackupInFlight = runDailyBackup(dbPath)
     .catch(function onError(error) {
       console.error("[frost-backup] Error:", error);
     })
     .finally(function clearInFlight() {
-      inFlight = null;
+      globalFrostBackupState.__frostBackupInFlight = null;
     });
-  return inFlight;
+  return globalFrostBackupState.__frostBackupInFlight;
 }
 
 function checkAndRun(): void {
@@ -226,22 +228,28 @@ function checkAndRun(): void {
 }
 
 export function startFrostBackupScheduler(): void {
-  if (intervalId) {
+  if (globalFrostBackupState.__frostBackupIntervalId) {
     return;
   }
-  startupTimer = setTimeout(checkAndRun, STARTUP_DELAY_MS);
-  intervalId = setInterval(checkAndRun, CHECK_INTERVAL_MS);
+  globalFrostBackupState.__frostBackupStartupTimer = setTimeout(
+    checkAndRun,
+    STARTUP_DELAY_MS,
+  );
+  globalFrostBackupState.__frostBackupIntervalId = setInterval(
+    checkAndRun,
+    CHECK_INTERVAL_MS,
+  );
   console.log("[frost-backup] Scheduler started");
 }
 
 export function stopFrostBackupScheduler(): void {
-  if (startupTimer) {
-    clearTimeout(startupTimer);
-    startupTimer = null;
+  if (globalFrostBackupState.__frostBackupStartupTimer) {
+    clearTimeout(globalFrostBackupState.__frostBackupStartupTimer);
+    globalFrostBackupState.__frostBackupStartupTimer = null;
   }
-  if (intervalId) {
-    clearInterval(intervalId);
-    intervalId = null;
+  if (globalFrostBackupState.__frostBackupIntervalId) {
+    clearInterval(globalFrostBackupState.__frostBackupIntervalId);
+    globalFrostBackupState.__frostBackupIntervalId = null;
   }
 }
 
@@ -274,6 +282,6 @@ export async function getFrostBackupStatus(): Promise<FrostBackupStatus> {
       : null,
     lastOffsiteAt: parseTimestamp(lastOffsiteAt),
     lastOffsiteError: lastOffsiteError || null,
-    running: inFlight !== null,
+    running: globalFrostBackupState.__frostBackupInFlight != null,
   };
 }
