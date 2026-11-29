@@ -96,6 +96,7 @@ export async function findProductionServicesForRepo(webhookRepoUrl: string) {
     .where("services.deployType", "=", "repo")
     .where("services.serviceType", "in", USER_FACING_SERVICE_TYPES)
     .where("environments.type", "=", "production")
+    .where("projects.previewsEnabled", "=", true)
     .execute();
 
   return services.filter((service) => {

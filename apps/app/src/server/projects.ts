@@ -360,6 +360,9 @@ export const projects = {
     if (input.previewEnvVars !== undefined) {
       updates.previewEnvVars = JSON.stringify(input.previewEnvVars);
     }
+    if (input.previewsEnabled !== undefined) {
+      updates.previewsEnabled = input.previewsEnabled ? 1 : 0;
+    }
 
     if (Object.keys(updates).length > 0) {
       await db

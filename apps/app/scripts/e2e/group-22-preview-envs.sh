@@ -107,6 +107,25 @@ ENV_CHECK=$(api "$BASE_URL/api/environments/$PREVIEW_ENV_ID" 2>&1 || true)
 echo "$ENV_CHECK" | grep -qE "(not found|NOT_FOUND|404)" || [ "$(echo "$ENV_CHECK" | jq -r '.id // empty')" = "" ] || fail "Environment should be deleted"
 log "Environment correctly removed"
 
+log "Testing previews can be disabled per project..."
+UPDATED_PROJECT=$(api -X PATCH "$BASE_URL/api/projects/$PROJECT_ID" -d '{"previewsEnabled":false}')
+[ "$(echo "$UPDATED_PROJECT" | jq -r '.previewsEnabled')" = "false" ] || fail "previewsEnabled should be false. Got: $UPDATED_PROJECT"
+
+DISABLED_PR_NUMBER=$((PR_NUMBER + 1))
+DISABLED_PR_PAYLOAD="{\"action\":\"opened\",\"number\":$DISABLED_PR_NUMBER,\"pull_request\":{\"title\":\"Previews Off\",\"head\":{\"ref\":\"$PR_BRANCH\",\"sha\":\"jkl012$(date +%s)\",\"repo\":{\"full_name\":\"elitan/frost\"}}},\"repository\":{\"full_name\":\"elitan/frost\",\"clone_url\":\"https://github.com/elitan/frost.git\"},\"sender\":{\"login\":\"e2e-test\",\"avatar_url\":\"https://example.com/avatar.png\"}}"
+DISABLED_PR_RESULT=$(send_webhook "pull_request" "$DISABLED_PR_PAYLOAD")
+for CANDIDATE_ENV_ID in $(echo "$DISABLED_PR_RESULT" | jq -r '(.environmentIds // [])[]'); do
+  CANDIDATE_PROJECT_ID=$(api "$BASE_URL/api/environments/$CANDIDATE_ENV_ID" | jq -r '.projectId')
+  [ "$CANDIDATE_PROJECT_ID" = "$PROJECT_ID" ] && fail "Preview created for project with previews disabled: $DISABLED_PR_RESULT"
+done
+PROJECT_ENVS=$(api "$BASE_URL/api/projects/$PROJECT_ID/environments")
+echo "$PROJECT_ENVS" | jq -e '.[] | select(.type == "preview")' > /dev/null && fail "Project should have no preview environments. Got: $PROJECT_ENVS"
+log "No preview created while previews are disabled"
+
+# Close the PR so previews for other concurrently-running projects get removed.
+DISABLED_PR_CLOSED_PAYLOAD=$(echo "$DISABLED_PR_PAYLOAD" | jq -c '.action = "closed"')
+send_webhook "pull_request" "$DISABLED_PR_CLOSED_PAYLOAD" > /dev/null
+
 log "Cleanup..."
 api -X DELETE "$BASE_URL/api/projects/$PROJECT_ID" > /dev/null
 cleanup_github_app_settings

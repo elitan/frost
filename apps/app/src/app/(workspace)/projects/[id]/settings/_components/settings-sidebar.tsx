@@ -21,7 +21,7 @@ const NAV_ITEMS: {
     label: "General",
     path: "",
     title: "General",
-    description: "Name, hostname and lifecycle of this project.",
+    description: "Name, hostname, previews and lifecycle of this project.",
   },
   {
     id: "variables",
