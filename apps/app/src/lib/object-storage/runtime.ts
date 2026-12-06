@@ -3,7 +3,7 @@ import type { Selectable } from "kysely";
 import { db } from "../db";
 import type { Deployments, ObjectStorages, Services } from "../db-types";
 import { deployService } from "../deployer";
-import { addLatestDeploymentWithRuntimeStatus } from "../deployment-runtime";
+import { addLatestDeploymentSummariesWithRuntimeStatus } from "../deployment-runtime";
 import { getServerIp, getSystemDomainForService } from "../domains";
 import { removeGarageRuntimeConfig } from "../garage-runtime";
 import { newRuntimeServiceId } from "../id";
@@ -339,45 +339,98 @@ export async function getLatestRuntimeDeployment(
   );
 }
 
-export async function attachObjectStorageRuntime(
-  objectStorage: Selectable<ObjectStorages>,
-  options: { serverIp: string | null },
-): Promise<ObjectStorageWithRuntime> {
-  const service = await db
-    .selectFrom("services")
-    .selectAll()
-    .where("id", "=", objectStorage.runtimeServiceId)
-    .executeTakeFirst();
+export async function attachObjectStorageRuntimes(
+  rows: Selectable<ObjectStorages>[],
+  options?: { serverIp?: string | null; resolveServerIp?: boolean },
+): Promise<ObjectStorageWithRuntime[]> {
+  if (rows.length === 0) {
+    return [];
+  }
 
-  if (!service) {
+  const runtimeServiceIds = [
+    ...new Set(
+      rows.map(function getRuntimeServiceId(row) {
+        return row.runtimeServiceId;
+      }),
+    ),
+  ];
+
+  const services = await db
+    .selectFrom("services")
+    .select(["id", "currentDeploymentId", "sleepingSince"])
+    .where("id", "in", runtimeServiceIds)
+    .execute();
+
+  const runtimeServices =
+    await addLatestDeploymentSummariesWithRuntimeStatus(services);
+  const runtimeServiceById = new Map(
+    runtimeServices.map(function toEntry(service) {
+      return [service.id, service] as const;
+    }),
+  );
+
+  const needsServerIp =
+    options?.serverIp === undefined &&
+    options?.resolveServerIp !== false &&
+    rows.some(function requiresServerIp(row) {
+      if (row.externalEndpoint) {
+        return false;
+      }
+      const runtimeService = runtimeServiceById.get(row.runtimeServiceId);
+      return (runtimeService?.latestDeployment?.hostPort ?? null) !== null;
+    });
+
+  const serverIp =
+    options?.serverIp !== undefined
+      ? options.serverIp
+      : needsServerIp
+        ? await getObjectStorageServerIp()
+        : null;
+
+  return rows.map(function attachRow(objectStorage) {
+    const runtimeService = runtimeServiceById.get(
+      objectStorage.runtimeServiceId,
+    );
+    if (!runtimeService) {
+      return {
+        ...objectStorage,
+        region: getObjectStorageClientRegion(objectStorage.region),
+        endpoint: resolveObjectStorageEndpoint({
+          externalEndpoint: objectStorage.externalEndpoint,
+          serverIp,
+          hostPort: null,
+        }),
+        runtimeStatus: "offline",
+        attentionStatus: null,
+        hostPort: null,
+      };
+    }
+
+    const hostPort = runtimeService.latestDeployment?.hostPort ?? null;
     return {
       ...objectStorage,
       region: getObjectStorageClientRegion(objectStorage.region),
       endpoint: resolveObjectStorageEndpoint({
         externalEndpoint: objectStorage.externalEndpoint,
-        serverIp: options.serverIp,
-        hostPort: null,
+        serverIp,
+        hostPort,
       }),
-      runtimeStatus: "offline",
-      attentionStatus: null,
-      hostPort: null,
-    };
-  }
-
-  const runtimeService = await addLatestDeploymentWithRuntimeStatus(service);
-  const hostPort = runtimeService.latestDeployment?.hostPort ?? null;
-  return {
-    ...objectStorage,
-    region: getObjectStorageClientRegion(objectStorage.region),
-    endpoint: resolveObjectStorageEndpoint({
-      externalEndpoint: objectStorage.externalEndpoint,
-      serverIp: options.serverIp,
+      runtimeStatus: runtimeService.runtimeStatus,
+      attentionStatus: runtimeService.attentionStatus,
       hostPort,
-    }),
-    runtimeStatus: runtimeService.runtimeStatus,
-    attentionStatus: runtimeService.attentionStatus,
-    hostPort,
-  };
+    };
+  });
+}
+
+export async function attachObjectStorageRuntime(
+  objectStorage: Selectable<ObjectStorages>,
+  options?: { serverIp?: string | null; resolveServerIp?: boolean },
+): Promise<ObjectStorageWithRuntime> {
+  const [attached] = await attachObjectStorageRuntimes(
+    [objectStorage],
+    options,
+  );
+  return attached;
 }
 
 export async function cleanupObjectStorageRuntimeService(

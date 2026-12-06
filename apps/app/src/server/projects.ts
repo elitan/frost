@@ -4,14 +4,17 @@ import { buildPostgresConnectionString } from "@/lib/connection-strings";
 import {
   createDatabase,
   getDatabaseTargetConnectionInfo,
-  listDatabasesWithRuntimeByProject,
+  listDatabasesWithRuntimeByProjects,
 } from "@/lib/database-runtime";
 import { db } from "@/lib/db";
 import { deployProject, deployService } from "@/lib/deployer";
-import { addLatestDeploymentsWithRuntimeStatus } from "@/lib/deployment-runtime";
+import {
+  addLatestDeploymentSummariesWithRuntimeStatus,
+  addLatestDeploymentsWithRuntimeStatus,
+} from "@/lib/deployment-runtime";
 import { newEnvironmentId, newProjectId } from "@/lib/id";
 import { cleanupProject, ProjectDeletionBlockedError } from "@/lib/lifecycle";
-import { listObjectStoragesByProject } from "@/lib/object-storage";
+import { listObjectStoragesByProjects } from "@/lib/object-storage";
 import { getProjectResourceSummary } from "@/lib/project-resource-summary";
 import { getPreferredDomain } from "@/lib/service-url";
 import { USER_FACING_SERVICE_TYPES } from "@/lib/service-visibility";
@@ -65,120 +68,173 @@ export const projects = {
       getSetting("domain"),
     ]);
 
-    return Promise.all(
-      projectRows.map(async (project) => {
-        const [productionEnv, databases, objectStorages] = await Promise.all([
-          db
-            .selectFrom("environments")
-            .select("id")
-            .where("projectId", "=", project.id)
-            .where("type", "=", "production")
-            .executeTakeFirst(),
-          listDatabasesWithRuntimeByProject(project.id),
-          listObjectStoragesByProject(project.id),
-        ]);
+    if (projectRows.length === 0) {
+      return [];
+    }
 
-        const services = productionEnv
-          ? await db
-              .selectFrom("services")
-              .selectAll()
-              .where("environmentId", "=", productionEnv.id)
-              .where("serviceType", "in", USER_FACING_SERVICE_TYPES)
-              .execute()
-          : [];
+    const projectIds = projectRows.map((project) => project.id);
 
-        const servicesWithDeployments =
-          await addLatestDeploymentsWithRuntimeStatus(services);
-        const resourceSummary = getProjectResourceSummary({
-          services: servicesWithDeployments,
-          databases,
-          objectStorages,
-        });
+    const [productionEnvs, databasesByProject, objectStoragesByProject] =
+      await Promise.all([
+        db
+          .selectFrom("environments")
+          .select(["id", "projectId"])
+          .where("projectId", "in", projectIds)
+          .where("type", "=", "production")
+          .execute(),
+        listDatabasesWithRuntimeByProjects(projectIds),
+        listObjectStoragesByProjects(projectIds, { resolveServerIp: false }),
+      ]);
 
-        let latestDeployment: {
-          status: string;
-          commitMessage: string | null;
-          createdAt: number;
-          branch: string | null;
-        } | null = null;
-        let runningHostPort: number | null = null;
+    const productionEnvIdByProjectId = new Map<string, string>();
+    for (const env of productionEnvs) {
+      if (!productionEnvIdByProjectId.has(env.projectId)) {
+        productionEnvIdByProjectId.set(env.projectId, env.id);
+      }
+    }
 
-        for (const service of servicesWithDeployments) {
-          const deployment = service.latestDeployment;
+    const productionEnvIds = [...productionEnvIdByProjectId.values()];
+    const serviceRows =
+      productionEnvIds.length > 0
+        ? await db
+            .selectFrom("services")
+            .select([
+              "id",
+              "environmentId",
+              "name",
+              "icon",
+              "imageUrl",
+              "deployType",
+              "branch",
+              "repoUrl",
+              "currentDeploymentId",
+              "sleepingSince",
+            ])
+            .where("environmentId", "in", productionEnvIds)
+            .where("serviceType", "in", USER_FACING_SERVICE_TYPES)
+            .execute()
+        : [];
 
-          if (deployment?.status === "running" && deployment.hostPort) {
-            runningHostPort = deployment.hostPort;
-          }
+    const servicesWithDeployments =
+      await addLatestDeploymentSummariesWithRuntimeStatus(serviceRows);
 
-          if (
-            deployment &&
-            (!latestDeployment ||
-              deployment.createdAt > latestDeployment.createdAt)
-          ) {
-            latestDeployment = {
-              status: deployment.status,
-              commitMessage: deployment.commitMessage,
-              createdAt: deployment.createdAt,
-              branch: service.branch,
-            };
-          }
+    const servicesByEnvId = new Map<string, typeof servicesWithDeployments>();
+    const liveServiceIds: string[] = [];
+    const envIdByLiveServiceId = new Map<string, string>();
+
+    for (const service of servicesWithDeployments) {
+      const envServices = servicesByEnvId.get(service.environmentId);
+      if (envServices) {
+        envServices.push(service);
+      } else {
+        servicesByEnvId.set(service.environmentId, [service]);
+      }
+
+      if (
+        service.runtimeStatus === "online" ||
+        service.runtimeStatus === "sleeping"
+      ) {
+        liveServiceIds.push(service.id);
+        envIdByLiveServiceId.set(service.id, service.environmentId);
+      }
+    }
+
+    const liveDomains =
+      liveServiceIds.length > 0
+        ? await db
+            .selectFrom("domains")
+            .select(["serviceId", "domain", "type", "dnsVerified", "isSystem"])
+            .where("serviceId", "in", liveServiceIds)
+            .orderBy("createdAt", "desc")
+            .execute()
+        : [];
+
+    const liveDomainsByEnvId = new Map<string, typeof liveDomains>();
+    for (const liveDomain of liveDomains) {
+      const envId = envIdByLiveServiceId.get(liveDomain.serviceId);
+      if (!envId) continue;
+      const envDomains = liveDomainsByEnvId.get(envId);
+      if (envDomains) {
+        envDomains.push(liveDomain);
+      } else {
+        liveDomainsByEnvId.set(envId, [liveDomain]);
+      }
+    }
+
+    return projectRows.map((project) => {
+      const productionEnvId = productionEnvIdByProjectId.get(project.id);
+      const projectServices = productionEnvId
+        ? (servicesByEnvId.get(productionEnvId) ?? [])
+        : [];
+      const databases = databasesByProject.get(project.id) ?? [];
+      const objectStorages = objectStoragesByProject.get(project.id) ?? [];
+
+      const resourceSummary = getProjectResourceSummary({
+        services: projectServices,
+        databases,
+        objectStorages,
+      });
+
+      let latestDeployment: {
+        status: string;
+        commitMessage: string | null;
+        createdAt: number;
+        branch: string | null;
+      } | null = null;
+      let runningHostPort: number | null = null;
+
+      for (const service of projectServices) {
+        const deployment = service.latestDeployment;
+
+        if (deployment?.status === "running" && deployment.hostPort) {
+          runningHostPort = deployment.hostPort;
         }
 
-        const repoUrl = services[0]?.repoUrl ?? null;
-
-        const liveServiceIds = servicesWithDeployments
-          .filter(
-            (service) =>
-              service.runtimeStatus === "online" ||
-              service.runtimeStatus === "sleeping",
-          )
-          .map((service) => service.id);
-
-        const liveDomains =
-          liveServiceIds.length > 0
-            ? await db
-                .selectFrom("domains")
-                .select(["domain", "type", "dnsVerified", "isSystem"])
-                .where("serviceId", "in", liveServiceIds)
-                .orderBy("createdAt", "desc")
-                .execute()
-            : [];
-
-        const preferredDomain = getPreferredDomain(liveDomains);
-
-        let runningUrl: string | null = preferredDomain?.domain ?? null;
-        if (!runningUrl && runningHostPort) {
-          runningUrl = domain
-            ? `${domain}:${runningHostPort}`
-            : `localhost:${runningHostPort}`;
+        if (
+          deployment &&
+          (!latestDeployment ||
+            deployment.createdAt > latestDeployment.createdAt)
+        ) {
+          latestDeployment = {
+            status: deployment.status,
+            commitMessage: deployment.commitMessage,
+            createdAt: deployment.createdAt,
+            branch: service.branch,
+          };
         }
+      }
 
-        return {
-          ...project,
-          servicesCount: services.length,
-          latestDeployment: latestDeployment
-            ? {
-                status: latestDeployment.status,
-                commitMessage: latestDeployment.commitMessage,
-                createdAt: latestDeployment.createdAt,
-                branch: latestDeployment.branch,
-              }
-            : null,
-          repoUrl,
-          runningUrl,
-          resourceSummary,
-          services: servicesWithDeployments.map((service) => ({
-            id: service.id,
-            name: service.name,
-            icon: service.icon,
-            imageUrl: service.imageUrl,
-            deployType: service.deployType,
-            runtimeStatus: service.runtimeStatus,
-            attentionStatus: service.attentionStatus,
-          })),
-        };
-      }),
-    );
+      const repoUrl = projectServices[0]?.repoUrl ?? null;
+      const projectLiveDomains = productionEnvId
+        ? (liveDomainsByEnvId.get(productionEnvId) ?? [])
+        : [];
+      const preferredDomain = getPreferredDomain(projectLiveDomains);
+
+      let runningUrl: string | null = preferredDomain?.domain ?? null;
+      if (!runningUrl && runningHostPort) {
+        runningUrl = domain
+          ? `${domain}:${runningHostPort}`
+          : `localhost:${runningHostPort}`;
+      }
+
+      return {
+        ...project,
+        servicesCount: projectServices.length,
+        latestDeployment,
+        repoUrl,
+        runningUrl,
+        resourceSummary,
+        services: projectServices.map((service) => ({
+          id: service.id,
+          name: service.name,
+          icon: service.icon,
+          imageUrl: service.imageUrl,
+          deployType: service.deployType,
+          runtimeStatus: service.runtimeStatus,
+          attentionStatus: service.attentionStatus,
+        })),
+      };
+    });
   }),
 
   get: os.projects.get.handler(async ({ input }) => {

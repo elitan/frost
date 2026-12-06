@@ -1,4 +1,4 @@
-import type { Selectable } from "kysely";
+import { type Selectable, sql } from "kysely";
 import { db } from "./db";
 import type { Deployments, Services } from "./db-types";
 import { transitionDeploymentStatus } from "./deployment-status";
@@ -20,6 +20,7 @@ import {
 import { setDeploymentReplicasStatus } from "./replica-status";
 import {
   getServiceRuntimeState,
+  type ServiceAttentionStatus,
   type ServiceRuntimeStatus,
 } from "./service-runtime-status";
 
@@ -202,36 +203,27 @@ async function markDeploymentStopped(deployment: {
   });
 }
 
-async function getLatestDeployment(
-  serviceId: string,
-): Promise<Selectable<Deployments> | null> {
-  const latestDeployment = await db
-    .selectFrom("deployments")
-    .selectAll()
-    .where("serviceId", "=", serviceId)
-    .orderBy("createdAt", "desc")
-    .limit(1)
-    .executeTakeFirst();
+export type LatestDeploymentSummary = Pick<
+  Selectable<Deployments>,
+  "id" | "serviceId" | "status" | "commitMessage" | "hostPort" | "createdAt"
+>;
 
-  return latestDeployment ?? null;
-}
+type ServiceRuntimeFields = Pick<
+  Selectable<Services>,
+  "id" | "currentDeploymentId" | "sleepingSince"
+>;
 
-/**
- * Read-only: derives runtime status from DB state. The background reconciler
- * keeps deployment rows in sync with docker.
- */
-export async function addLatestDeploymentWithRuntimeStatus<
-  T extends Selectable<Services>,
+function attachRuntimeStatusToService<
+  T extends ServiceRuntimeFields,
+  D extends Pick<Selectable<Deployments>, "id" | "status">,
 >(
   service: T,
-): Promise<
-  T & {
-    latestDeployment: Selectable<Deployments> | null;
-    runtimeStatus: ServiceRuntimeStatus;
-    attentionStatus: "updating" | "last-deploy-failed" | null;
-  }
-> {
-  const latestDeployment = await getLatestDeployment(service.id);
+  latestDeployment: D | null,
+): T & {
+  latestDeployment: D | null;
+  runtimeStatus: ServiceRuntimeStatus;
+  attentionStatus: ServiceAttentionStatus;
+} {
   const currentDeploymentId =
     latestDeployment?.status === "stopped" &&
     service.currentDeploymentId === latestDeployment.id
@@ -252,6 +244,139 @@ export async function addLatestDeploymentWithRuntimeStatus<
   };
 }
 
+function buildLatestDeploymentRowIdsSubquery(serviceIds: string[]) {
+  return db
+    .selectFrom("services")
+    .select(
+      sql<number | null>`(
+        select d2.rowid
+        from deployments d2
+        where d2.service_id = services.id
+        order by d2.created_at desc, d2.rowid desc
+        limit 1
+      )`.as("latestRowid"),
+    )
+    .where("services.id", "in", serviceIds);
+}
+
+async function getLatestDeployment(
+  serviceId: string,
+): Promise<Selectable<Deployments> | null> {
+  const latestDeployment = await db
+    .selectFrom("deployments")
+    .selectAll()
+    .where("serviceId", "=", serviceId)
+    .orderBy("createdAt", "desc")
+    .orderBy(sql`rowid`, "desc")
+    .limit(1)
+    .executeTakeFirst();
+
+  return latestDeployment ?? null;
+}
+
+async function getLatestDeploymentsByServiceIds(
+  serviceIds: string[],
+): Promise<Map<string, Selectable<Deployments>>> {
+  const uniqueIds = [...new Set(serviceIds)];
+  if (uniqueIds.length === 0) {
+    return new Map();
+  }
+
+  if (uniqueIds.length === 1) {
+    const deployment = await getLatestDeployment(uniqueIds[0]);
+    return deployment
+      ? new Map([[deployment.serviceId, deployment]])
+      : new Map();
+  }
+
+  const rows = await db
+    .selectFrom("deployments")
+    .selectAll()
+    .where(
+      sql<number>`deployments.rowid`,
+      "in",
+      buildLatestDeploymentRowIdsSubquery(uniqueIds),
+    )
+    .execute();
+
+  return new Map(
+    rows.map(function toEntry(row) {
+      return [row.serviceId, row] as const;
+    }),
+  );
+}
+
+export async function getLatestDeploymentSummariesByServiceIds(
+  serviceIds: string[],
+): Promise<Map<string, LatestDeploymentSummary>> {
+  const uniqueIds = [...new Set(serviceIds)];
+  if (uniqueIds.length === 0) {
+    return new Map();
+  }
+
+  if (uniqueIds.length === 1) {
+    const row = await db
+      .selectFrom("deployments")
+      .select([
+        "id",
+        "serviceId",
+        "status",
+        "commitMessage",
+        "hostPort",
+        "createdAt",
+      ])
+      .where("serviceId", "=", uniqueIds[0])
+      .orderBy("createdAt", "desc")
+      .orderBy(sql`rowid`, "desc")
+      .limit(1)
+      .executeTakeFirst();
+
+    return row ? new Map([[row.serviceId, row]]) : new Map();
+  }
+
+  const rows = await db
+    .selectFrom("deployments")
+    .select([
+      "id",
+      "serviceId",
+      "status",
+      "commitMessage",
+      "hostPort",
+      "createdAt",
+    ])
+    .where(
+      sql<number>`deployments.rowid`,
+      "in",
+      buildLatestDeploymentRowIdsSubquery(uniqueIds),
+    )
+    .execute();
+
+  return new Map(
+    rows.map(function toEntry(row) {
+      return [row.serviceId, row] as const;
+    }),
+  );
+}
+
+/**
+ * Read-only: derives runtime status from DB state. The background reconciler
+ * keeps deployment rows in sync with docker.
+ */
+export async function addLatestDeploymentWithRuntimeStatus<
+  T extends Selectable<Services>,
+>(
+  service: T,
+): Promise<
+  T & {
+    latestDeployment: Selectable<Deployments> | null;
+    runtimeStatus: ServiceRuntimeStatus;
+    attentionStatus: ServiceAttentionStatus;
+  }
+> {
+  const latestDeployment = await getLatestDeployment(service.id);
+  return attachRuntimeStatusToService(service, latestDeployment);
+}
+
 export async function addLatestDeploymentsWithRuntimeStatus<
   T extends Selectable<Services>,
 >(
@@ -261,11 +386,57 @@ export async function addLatestDeploymentsWithRuntimeStatus<
     T & {
       latestDeployment: Selectable<Deployments> | null;
       runtimeStatus: ServiceRuntimeStatus;
-      attentionStatus: "updating" | "last-deploy-failed" | null;
+      attentionStatus: ServiceAttentionStatus;
     }
   >
 > {
-  return Promise.all(services.map(addLatestDeploymentWithRuntimeStatus));
+  if (services.length === 0) {
+    return [];
+  }
+
+  const latestByServiceId = await getLatestDeploymentsByServiceIds(
+    services.map(function getId(service) {
+      return service.id;
+    }),
+  );
+
+  return services.map(function attach(service) {
+    return attachRuntimeStatusToService(
+      service,
+      latestByServiceId.get(service.id) ?? null,
+    );
+  });
+}
+
+export async function addLatestDeploymentSummariesWithRuntimeStatus<
+  T extends ServiceRuntimeFields,
+>(
+  services: T[],
+): Promise<
+  Array<
+    T & {
+      latestDeployment: LatestDeploymentSummary | null;
+      runtimeStatus: ServiceRuntimeStatus;
+      attentionStatus: ServiceAttentionStatus;
+    }
+  >
+> {
+  if (services.length === 0) {
+    return [];
+  }
+
+  const latestByServiceId = await getLatestDeploymentSummariesByServiceIds(
+    services.map(function getId(service) {
+      return service.id;
+    }),
+  );
+
+  return services.map(function attach(service) {
+    return attachRuntimeStatusToService(
+      service,
+      latestByServiceId.get(service.id) ?? null,
+    );
+  });
 }
 
 export async function failStaleInProgressDeployments(): Promise<number> {
