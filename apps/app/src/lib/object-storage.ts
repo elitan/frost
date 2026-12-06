@@ -36,6 +36,7 @@ export {
   getObjectStorageLatestDeployment,
   listObjectStorageBucketObjects,
   listObjectStoragesByProject,
+  listObjectStoragesByProjects,
   revokeObjectStorageAccessKey,
 } from "./object-storage/repository";
 export { waitForObjectStorageDeploymentContainer } from "./object-storage/runtime";

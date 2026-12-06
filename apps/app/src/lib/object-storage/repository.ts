@@ -27,13 +27,13 @@ import { normalizeBucketName, normalizeObjectStorageName } from "./naming";
 import { createObjectBrowserReadSession } from "./object-browser";
 import {
   attachObjectStorageRuntime,
+  attachObjectStorageRuntimes,
   cleanupObjectStorageRuntimeService,
   createObjectStorageRuntimeSecrets,
   createObjectStorageRuntimeService,
   deployObjectStorageRuntimeService,
   getLatestRuntimeDeployment,
   getObjectStorageConnectionInfo,
-  getObjectStorageServerIp,
   getRunningObjectStorageRuntime,
   getRuntimeContainerId,
   getRuntimeLocalS3Endpoint,
@@ -128,21 +128,44 @@ export async function listObjectStoragesByProject(
     .orderBy("createdAt", "asc")
     .execute();
 
-  const serverIp = await getObjectStorageServerIp();
-  return Promise.all(
-    rows.map(function attachRuntime(row) {
-      return attachObjectStorageRuntime(row, { serverIp });
-    }),
-  );
+  return attachObjectStorageRuntimes(rows);
+}
+
+export async function listObjectStoragesByProjects(
+  projectIds: string[],
+  options?: { resolveServerIp?: boolean },
+): Promise<Map<string, ObjectStorageWithRuntime[]>> {
+  const uniqueProjectIds = [...new Set(projectIds)];
+  const byProject = new Map<string, ObjectStorageWithRuntime[]>();
+  for (const projectId of uniqueProjectIds) {
+    byProject.set(projectId, []);
+  }
+
+  if (uniqueProjectIds.length === 0) {
+    return byProject;
+  }
+
+  const rows = await db
+    .selectFrom("objectStorages")
+    .selectAll()
+    .where("projectId", "in", uniqueProjectIds)
+    .orderBy("createdAt", "asc")
+    .execute();
+
+  const attached = await attachObjectStorageRuntimes(rows, options);
+  for (const storage of attached) {
+    byProject.get(storage.projectId)?.push(storage);
+  }
+
+  return byProject;
 }
 
 export async function getObjectStorageDetails(
   objectStorageId: string,
 ): Promise<ObjectStorageDetails> {
   const objectStorage = await getObjectStorageRow(objectStorageId);
-  const serverIp = await getObjectStorageServerIp();
   const [runtimeStorage, buckets, accessKeys] = await Promise.all([
-    attachObjectStorageRuntime(objectStorage, { serverIp }),
+    attachObjectStorageRuntime(objectStorage),
     db
       .selectFrom("objectStorageBuckets")
       .selectAll()
@@ -401,10 +424,7 @@ export async function createObjectStorageAccessKey(
     throw new Error("Failed to create access key");
   }
 
-  const serverIp = await getObjectStorageServerIp();
-  const runtimeStorage = await attachObjectStorageRuntime(objectStorage, {
-    serverIp,
-  });
+  const runtimeStorage = await attachObjectStorageRuntime(objectStorage);
 
   return {
     accessKey,

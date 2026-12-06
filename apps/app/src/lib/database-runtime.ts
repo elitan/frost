@@ -1,7 +1,7 @@
 import { exec, execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
-import type { Selectable } from "kysely";
+import { type Selectable, sql } from "kysely";
 import { nanoid } from "nanoid";
 import {
   containsBranchAliasSeparator,
@@ -3010,11 +3010,50 @@ export async function listDatabasesByProject(projectId: string) {
   return databases.map(normalizeDatabase);
 }
 
-export async function listDatabasesWithRuntimeByProject(
-  projectId: string,
-): Promise<DatabaseWithRuntimeState[]> {
-  const databases = await listDatabasesByProject(projectId);
+async function getLatestDatabaseTargetDeployments(targetIds: string[]) {
+  const uniqueIds = [...new Set(targetIds)];
+  if (uniqueIds.length === 0) {
+    return [];
+  }
 
+  if (uniqueIds.length === 1) {
+    const row = await db
+      .selectFrom("databaseTargetDeployments")
+      .select(["targetId", "status", "createdAt"])
+      .where("targetId", "=", uniqueIds[0])
+      .orderBy("createdAt", "desc")
+      .orderBy(sql`rowid`, "desc")
+      .limit(1)
+      .executeTakeFirst();
+
+    return row ? [row] : [];
+  }
+
+  return db
+    .selectFrom("databaseTargetDeployments")
+    .select(["targetId", "status", "createdAt"])
+    .where(
+      sql<number>`database_target_deployments.rowid`,
+      "in",
+      db
+        .selectFrom("databaseTargets")
+        .select(
+          sql<number | null>`(
+            select d2.rowid
+            from database_target_deployments d2
+            where d2.target_id = database_targets.id
+            order by d2.created_at desc, d2.rowid desc
+            limit 1
+          )`.as("latestRowid"),
+        )
+        .where("databaseTargets.id", "in", uniqueIds),
+    )
+    .execute();
+}
+
+async function attachDatabaseRuntimeStates(
+  databases: Selectable<Databases>[],
+): Promise<DatabaseWithRuntimeState[]> {
   if (databases.length === 0) {
     return [];
   }
@@ -3025,7 +3064,7 @@ export async function listDatabasesWithRuntimeByProject(
 
   const mainTargets = await db
     .selectFrom("databaseTargets")
-    .selectAll()
+    .select(["id", "databaseId", "lifecycleStatus"])
     .where("databaseId", "in", databaseIds)
     .where("name", "=", "main")
     .execute();
@@ -3035,27 +3074,18 @@ export async function listDatabasesWithRuntimeByProject(
   });
 
   const latestDeployments =
-    mainTargetIds.length > 0
-      ? await db
-          .selectFrom("databaseTargetDeployments")
-          .select(["targetId", "status", "createdAt"])
-          .where("targetId", "in", mainTargetIds)
-          .orderBy("createdAt", "desc")
-          .execute()
-      : [];
+    await getLatestDatabaseTargetDeployments(mainTargetIds);
 
   const mainTargetByDatabaseId = new Map(
     mainTargets.map(function getEntry(target) {
       return [target.databaseId, target] as const;
     }),
   );
-  const latestDeploymentByTargetId = new Map();
-
-  for (const deployment of latestDeployments) {
-    if (!latestDeploymentByTargetId.has(deployment.targetId)) {
-      latestDeploymentByTargetId.set(deployment.targetId, deployment);
-    }
-  }
+  const latestDeploymentByTargetId = new Map(
+    latestDeployments.map(function getEntry(deployment) {
+      return [deployment.targetId, deployment] as const;
+    }),
+  );
 
   return databases.map(function mapDatabase(database) {
     const mainTarget = mainTargetByDatabaseId.get(database.id) ?? null;
@@ -3073,6 +3103,43 @@ export async function listDatabasesWithRuntimeByProject(
       attentionStatus: runtimeState.attentionStatus,
     };
   });
+}
+
+export async function listDatabasesWithRuntimeByProject(
+  projectId: string,
+): Promise<DatabaseWithRuntimeState[]> {
+  const databases = await listDatabasesByProject(projectId);
+  return attachDatabaseRuntimeStates(databases);
+}
+
+export async function listDatabasesWithRuntimeByProjects(
+  projectIds: string[],
+): Promise<Map<string, DatabaseWithRuntimeState[]>> {
+  const uniqueProjectIds = [...new Set(projectIds)];
+  const byProject = new Map<string, DatabaseWithRuntimeState[]>();
+  for (const projectId of uniqueProjectIds) {
+    byProject.set(projectId, []);
+  }
+
+  if (uniqueProjectIds.length === 0) {
+    return byProject;
+  }
+
+  const rows = await db
+    .selectFrom("databases")
+    .selectAll()
+    .where("projectId", "in", uniqueProjectIds)
+    .orderBy("createdAt", "asc")
+    .execute();
+
+  const withRuntime = await attachDatabaseRuntimeStates(
+    rows.map(normalizeDatabase),
+  );
+  for (const database of withRuntime) {
+    byProject.get(database.projectId)?.push(database);
+  }
+
+  return byProject;
 }
 
 export async function listDatabaseTargets(databaseId: string) {
